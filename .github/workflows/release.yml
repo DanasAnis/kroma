@@ -1,0 +1,121 @@
+name: Release Linux AppImage & Portable Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux x86_64 (AppImage + Tarball)
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libx11-dev libxi-dev libxrandr-dev \
+            libxcursor-dev libxcb-shape0-dev libxcb-xfixes0-dev libgtk-3-dev \
+            libfontconfig1-dev file
+
+      - name: Run workspace test suite
+        run: cargo test --release --workspace
+
+      - name: Build release binary
+        run: cargo build --release
+
+      - name: Package Linux AppImage & Portable Tarball
+        run: |
+          mkdir -p dist AppDir/usr/bin AppDir/usr/share/icons/hicolor/256x256/apps AppDir/usr/share/applications
+
+          cp target/release/kroma AppDir/usr/bin/kroma
+          chmod +x AppDir/usr/bin/kroma
+          cp assets/kroma-icon.png AppDir/kroma.png
+          cp assets/kroma-icon.png AppDir/usr/share/icons/hicolor/256x256/apps/kroma.png
+
+          cat > AppDir/kroma.desktop <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Kroma Studio
+          Comment=Modular Krita-inspired photo editing and studio retouching studio
+          Exec=kroma %F
+          Icon=kroma
+          Terminal=false
+          Categories=Graphics;Photography;RasterGraphics;
+          MimeType=image/png;image/jpeg;image/tiff;image/webp;application/x-kra;image/openraster;
+          EOF
+          cp AppDir/kroma.desktop AppDir/usr/share/applications/kroma.desktop
+
+          cat > AppDir/AppRun <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(dirname "$(readlink -f "$0")")"
+          if [[ "${KROMA_FORCE_NVIDIA:-0}" == "1" ]] || [[ "${1:-}" == "--nvidia" ]]; then
+              export KROMA_FORCE_NVIDIA=1
+              export __NV_PRIME_RENDER_OFFLOAD=1
+              export __GLX_VENDOR_LIBRARY_NAME=nvidia
+              export __VK_LAYER_NV_optimus=NVIDIA_only
+          fi
+          exec "$HERE/usr/bin/kroma" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          # Build portable single-file AppImage (glibc 2.35 baseline -> Ubuntu 22.04+, Mint, Debian 12+, Fedora, Arch)
+          curl -fsSL -o appimagetool.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool.AppImage
+          ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir dist/Kroma-Studio-x86_64.AppImage
+          chmod +x dist/Kroma-Studio-x86_64.AppImage
+
+          # Also build plain portable tarball for distros without FUSE
+          mkdir -p dist/Kroma-Studio-linux-x86_64
+          cp target/release/kroma dist/Kroma-Studio-linux-x86_64/kroma
+          cp Run-Kroma.sh dist/Kroma-Studio-linux-x86_64/Run-Kroma.sh
+          cp assets/kroma-icon.png dist/Kroma-Studio-linux-x86_64/kroma-icon.png
+          cp README.md LICENSE dist/Kroma-Studio-linux-x86_64/
+          chmod +x dist/Kroma-Studio-linux-x86_64/kroma dist/Kroma-Studio-linux-x86_64/Run-Kroma.sh
+          tar -czf dist/Kroma-Studio-linux-x86_64.tar.gz -C dist Kroma-Studio-linux-x86_64
+
+          (cd dist && sha256sum Kroma-Studio-x86_64.AppImage Kroma-Studio-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: "Kroma Studio ${{ inputs.tag || github.ref_name }} (Linux)"
+          prerelease: true
+          generate_release_notes: true
+          body: |
+            ## Kroma Studio — Pre-Release Working Concept (Linux x86_64)
+
+            > **Note:** Kroma Studio is a working concept application created with **Google Gemini AI** and provided **"as is"** under GPL-3.0 without warranty. Please back up important photos and projects before editing.
+
+            ### How to Run (No Compiling Needed!)
+            - **1-Click AppImage (`Kroma-Studio-x86_64.AppImage`)**: Download, mark executable (`chmod +x Kroma-Studio-x86_64.AppImage` or right-click → *Properties → Permissions*), and double-click to launch!
+            - **Portable Archive (`Kroma-Studio-linux-x86_64.tar.gz`)**: If your Linux distro doesn't have FUSE installed, extract the archive and run `./Run-Kroma.sh` or `./kroma`.
+
+            Built on Ubuntu 22.04 (`glibc 2.35`) for broad compatibility across Ubuntu 22.04+, Linux Mint 21+, Debian 12+, Fedora, Arch, Pop!_OS, openSUSE, and SteamOS.
+          files: |
+            dist/Kroma-Studio-x86_64.AppImage
+            dist/Kroma-Studio-linux-x86_64.tar.gz
+            dist/SHA256SUMS.txt

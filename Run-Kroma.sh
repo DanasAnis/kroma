@@ -18,4 +18,8 @@ if [[ "${KROMA_FORCE_NVIDIA:-0}" == "1" ]] || [[ "${1:-}" == "--nvidia" ]]; then
     export __VK_LAYER_NV_optimus=NVIDIA_only
 fi
 
-exec "$DIR/target/release/kroma" "$@"
+if [[ -x "$DIR/kroma" ]]; then
+    exec "$DIR/kroma" "$@"
+else
+    exec "$DIR/target/release/kroma" "$@"
+fi

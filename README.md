@@ -3,12 +3,15 @@
 </p>
 
 <p align="center">
-  <strong>A fast, modular, Krita-inspired photo editing &amp; studio retouching application written in Rust.</strong>
+  <strong>A modular, Krita-inspired photo editing &amp; studio retouching concept app written in Rust.</strong>
 </p>
 
 <p align="center">
-  <em>8 / 16 / 32-bit float pipeline · Non-destructive filter layers · Studio portrait &amp; backdrop retouching · Drawing tablet first</em>
+  <em>Working concept · 8 / 16 / 32-bit float pipeline · Non-destructive filter layers · Studio portrait &amp; backdrop retouching · Drawing tablet support</em>
 </p>
+
+> [!NOTE]
+> **Working Concept & AI Transparency:** Kroma Studio is a working concept application created entirely through collaboration with **Google Gemini AI** to fulfill a real-world Linux photography workflow. If you prefer strictly human-written code, we want you to know this upfront. All code and builds are provided **"as is"** under the GPL-3.0 License without warranty of any kind—please **back up important photos and projects** before editing.
 
 ---
 
@@ -51,7 +54,7 @@
 
 Most open-source photo editors either chase sprawling Photoshop clones or focus primarily on digital painting. **Kroma Studio** takes a different path: it embraces **Krita's clean canvas ergonomics, brush feel, right-click pop-up wheel, and `.kra` compatibility**—paired with **Blender-style flexible split-panel docking**—and focuses 100% on what photographers and studio retouchers actually use every day.
 
-Built in pure Rust with a modular **11-crate architecture**, Kroma starts instantly, idles near 0% CPU, stays light on laptop batteries, and runs smoothly even on modest hardware.
+Built in pure Rust with a modular **11-crate architecture**, Kroma is a working concept app designed for clean, responsive performance in day-to-day photo editing.
 
 ---
 
@@ -85,7 +88,17 @@ Built in pure Rust with a modular **11-crate architecture**, Kroma starts instan
 
 ## Quick Start (Linux)
 
-### Prerequisites
+### Option 1: Download Prebuilt Binary / AppImage (No Compiling!)
+Grab the latest release from the **[GitHub Releases page](https://github.com/DanasAnis/kroma/releases)**:
+1. Download **`Kroma-Studio-x86_64.AppImage`** (single-file Linux app).
+2. Make it executable (`chmod +x Kroma-Studio-x86_64.AppImage`, or right-click → *Properties → Permissions → Allow executing file as program*).
+3. Double-click to launch!
+
+*(If your distro does not have FUSE installed for AppImages, download **`Kroma-Studio-linux-x86_64.tar.gz`**, extract it, and run `./Run-Kroma.sh` or `./kroma` directly.)*
+
+### Option 2: Build from Source
+
+#### Prerequisites
 - **Rust** toolchain (`rustup` / `cargo` 1.80+)
 - System development headers (Debian/Ubuntu example):
   ```bash
@@ -94,7 +107,7 @@ Built in pure Rust with a modular **11-crate architecture**, Kroma starts instan
   ```
 - *(Optional)* `gmic-qt` installed on your system for G'MIC filter suite integration.
 
-### Build & Run
+#### Build & Run
 ```bash
 git clone https://github.com/DanasAnis/kroma.git
 cd kroma
@@ -102,9 +115,9 @@ cargo build --release
 ./Run-Kroma.sh
 ```
 
-> **Tip (Hybrid NVIDIA Laptops):** `./Run-Kroma.sh` automatically runs on your power-efficient integrated GPU with full XInput2 drawing tablet support. Pass `./Run-Kroma.sh --nvidia` if you prefer discrete NVIDIA rendering.
+> **Tip (Hybrid NVIDIA Laptops):** `./Run-Kroma.sh` runs on your integrated GPU by default with XInput2 drawing tablet support. Pass `./Run-Kroma.sh --nvidia` if you prefer discrete NVIDIA rendering.
 
-### Run the Test Suite
+#### Run the Test Suite
 ```bash
 cargo test --release --workspace
 ```
@@ -136,6 +149,18 @@ Kroma is still in a very early stage, yet it already fulfills my own editing nee
 To be completely transparent, this application was coded entirely with AI. In my eyes, though, this is one of the best possible uses of AI: empowering people who have carried clear visions and practical ideas for years—without the technical means to build them—to finally create useful, original tools.
 
 </details>
+
+---
+
+## Support This Project
+
+Kroma Studio is completely free and open-source. Designing, testing, and refining this application takes meaningful time and resources—if Kroma inspires you or helps your photography workflow and you would like to support ongoing development, any contribution via **[PayPal](https://paypal.me/DanasAnis)** is deeply appreciated. Thank you!
+
+---
+
+## Disclaimer
+
+> Kroma Studio is a working concept application created entirely with AI assistance (**Google Gemini**) to solve a real-world Linux photo-editing workflow, and is shared publicly in the hope that others find it useful or would like to help evolve it. All code and prebuilt binaries are provided **"as is"** under the GNU General Public License v3.0, without warranty of any kind. We cannot accept responsibility for crashes, unexpected behavior, or data loss—please **back up important photos and projects** before editing.
 
 ---
 
