@@ -1460,6 +1460,7 @@ pub fn show_layer_properties_popup(
     hist_luma: &[u32; 256],
     dirty_composite: &mut bool,
     interactive_scrub: &mut bool,
+    fast_scrub_preview: &mut bool,
     doc_dirty: &mut bool,
 ) {
     let Some(target_id) = thumbs.props_popup_layer_id else {
@@ -1609,6 +1610,8 @@ pub fn show_layer_properties_popup(
                                 changed = true;
                             }
                         }
+                        ui.checkbox(fast_scrub_preview, "⚡ Fast Preview")
+                            .on_hover_text("Optional Performance Mode: uses a lightweight 1200px proxy while dragging sliders/curves. Leave unchecked for razor-sharp full-resolution preview!");
                     });
                 }
                 LayerKind::Fill(fill) => {
@@ -1800,7 +1803,9 @@ pub fn show_layer_properties_popup(
     if changed {
         *dirty_composite = true;
         *doc_dirty = true;
-        if ctx.input(|i| i.pointer.primary_down()) {
+        // Engage the 120 FPS interactive preview (+ 140 ms automatic full-res settle) for all
+        // filter parameter / Tone Curve / opacity edits so both mouse & stylus feel instantaneous!
+        if !rerender_file && !rasterize_file && !make_black_mask {
             *interactive_scrub = true;
         }
     }
@@ -2014,9 +2019,13 @@ fn show_precision_adjustment_editor(
                         let np = from_screen(pos);
                         let min_x = if di == 0 { 0.0 } else { (active_nodes[di - 1][0] + 0.015).min(0.98) };
                         let max_x = if di + 1 >= active_nodes.len() { 1.0 } else { (active_nodes[di + 1][0] - 0.015).max(0.02) };
-                        active_nodes[di][0] = np[0].clamp(min_x, max_x);
-                        active_nodes[di][1] = np[1].clamp(0.0, 1.0);
-                        changed = true;
+                        let nx = np[0].clamp(min_x, max_x);
+                        let ny = np[1].clamp(0.0, 1.0);
+                        if (nx - active_nodes[di][0]).abs() > 1e-5 || (ny - active_nodes[di][1]).abs() > 1e-5 {
+                            active_nodes[di][0] = nx;
+                            active_nodes[di][1] = ny;
+                            changed = true;
+                        }
                     }
                 } else {
                     *dragging_node = None;

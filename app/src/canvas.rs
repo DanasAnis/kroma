@@ -109,12 +109,18 @@ pub struct CanvasState {
     /// Updates ONLY the visible viewport rectangle at 100% razor-sharp full resolution (zero pixelation!)
     /// and settles off-screen pixels cleanly on mouse release!
     pub interactive_scrub: bool,
+    /// Optional Performance Mode (OFF by default!): uses a lightweight 1200px proxy while dragging
+    /// Filter/Curves sliders for maximum FPS on heavy stacks or lower-spec machines.
+    /// When OFF (default), always renders razor-sharp full-res viewport (and 2400px supersampled fit view).
+    pub fast_scrub_preview: bool,
     scrub_partial_pending: bool,
-    scrub_proxy_doc: Option<(Document, f32)>,
+    scrub_proxy_doc: Option<(Document, f32, u32)>,
     scrub_proxy_tex: Option<TextureHandle>,
     scrub_proxy_active: bool,
     /// Cached live proxy composite for 60 FPS real-time Scopes & Curves Histogram during slider scrubbing!
     scrub_proxy_composite: Option<RgbaImage>,
+    /// Short settle grace timestamp after releasing a filter slider / Tone Curve node (avoids full-res stutter between micro-tweaks!).
+    scrub_last_activity: Option<std::time::Instant>,
     /// Lightweight 512px proxy document used only while zoomed-in scrubbing AND Scopes/Histogram are visible.
     scope_proxy_doc: Option<(Document, f32)>,
     /// Set by `app.rs` when the Scopes docker or Filter Layer popup is visible (skips scope proxy work when hidden).
@@ -223,6 +229,10 @@ pub struct CanvasState {
     pub lock_guides: bool,
     pub snap_to_guides: bool,
     guide_drag: GuideDrag,
+    guide_drag_is_new: bool,
+    guide_drag_start: Pos2,
+    /// Optional floating context menu opened by right-clicking a ruler or guide handle.
+    guide_menu: Option<(Pos2, Option<GuideDrag>)>,
 }
 
 impl Default for CanvasState {
@@ -233,11 +243,13 @@ impl Default for CanvasState {
             initialized_fit: false,
             dirty_composite: true,
             interactive_scrub: false,
+            fast_scrub_preview: false,
             scrub_partial_pending: false,
             scrub_proxy_doc: None,
             scrub_proxy_tex: None,
             scrub_proxy_active: false,
             scrub_proxy_composite: None,
+            scrub_last_activity: None,
             scope_proxy_doc: None,
             scopes_visible: false,
             scope_revision: 0,
@@ -307,6 +319,9 @@ impl Default for CanvasState {
             lock_guides: false,
             snap_to_guides: true,
             guide_drag: GuideDrag::None,
+            guide_drag_is_new: false,
+            guide_drag_start: Pos2::ZERO,
+            guide_menu: None,
         }
     }
 }
@@ -418,6 +433,7 @@ impl CanvasState {
         self.scrub_proxy_doc = None;
         self.scrub_proxy_active = false;
         self.scrub_proxy_composite = None;
+        self.scrub_last_activity = None;
         self.scope_proxy_doc = None;
         self.scrub_partial_pending = false;
         self.interactive_scrub = false;
@@ -874,31 +890,56 @@ impl CanvasState {
             }
         }
 
-        // 2. Razor-Sharp 1:1 Interactive Viewport Scrubbing while dragging Layer Opacity or Filter sliders!
-        //    When zoomed in (visible doc area <= 4.5MP, or <= 2.2MP with heavy spatial blur), composites
-        //    ONLY the visible viewport rectangle at 100% FULL RESOLUTION -> ZERO pixelation!
-        //    When zoomed way out on huge 28MP+ photos (where 1800px already exceeds screen pixels), uses a
-        //    sharp 1800px proxy so dragging stays silky smooth and settles on release.
+        // 2. Razor-Sharp Interactive Scrubbing while dragging Layer Opacity, Tone Curves, or Filter sliders!
+        //    - When zoomed in tightly (visible area <= limit), updates ONLY the visible viewport rectangle at 100% FULL RES.
+        //    - When zoomed out or with heavy spatial filters (Liquify/Blur), composites a crisp 1200px proxy at 120+ FPS!
+        //    - Holds a 140 ms grace window after stylus/mouse lift so rapid consecutive curve nudges never stutter.
         let px_count = (doc.width as u64) * (doc.height as u64);
         let pointer_held = ctx.input(|i| i.pointer.primary_down());
+        if self.interactive_scrub {
+            self.scrub_last_activity = Some(std::time::Instant::now());
+        }
+        let in_settle_grace = self
+            .scrub_last_activity
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(140));
         if px_count > 1_800_000
-            && (self.interactive_scrub || ((self.scrub_partial_pending || self.scrub_proxy_active) && pointer_held))
+            && (self.interactive_scrub
+                || ((self.scrub_partial_pending || self.scrub_proxy_active) && (pointer_held || in_settle_grace)))
         {
             let slider_moved = self.interactive_scrub;
             self.interactive_scrub = false;
 
-            let has_heavy_blur = doc.layers.iter().any(|l| {
+            let has_heavy_spatial = doc.layers.iter().any(|l| {
                 l.visible
                     && l.opacity > 0.0
-                    && matches!(
-                        l.kind,
+                    && (matches!(
+                        &l.kind,
                         kroma_core::LayerKind::Adjustment(
                             kroma_core::AdjustmentSpec::GaussianBlur { radius_px }
                                 | kroma_core::AdjustmentSpec::LensBlur { radius_px, .. }
-                        ) if radius_px > 2.5
-                    )
+                        ) if *radius_px > 2.5
+                    ) || l.is_spatial_filter())
             });
-            let fullres_limit: u64 = if has_heavy_blur { 2_200_000 } else { 4_800_000 };
+            let active_adj_count = doc
+                .layers
+                .iter()
+                .filter(|l| l.visible && l.opacity > 0.001 && l.is_adjustment())
+                .count();
+            // Default (Full-Res Crisp Mode): render 100% native 1:1 full-res viewport up to 8.5 MP
+            // and 2400px supersampled (>2× screen density) when zoomed all the way out -> ZERO pixelation!
+            // Optional Performance Mode (`fast_scrub_preview`): 1200px fast proxy for extreme stacks / modest CPUs.
+            let fullres_limit: u64 = if self.fast_scrub_preview {
+                if has_heavy_spatial {
+                    900_000
+                } else if active_adj_count >= 4 {
+                    1_500_000
+                } else {
+                    3_200_000
+                }
+            } else {
+                8_500_000
+            };
+            let target_proxy_side: u32 = if self.fast_scrub_preview { 1200 } else { 2400 };
 
             let can_viewport_fullres = vis_doc_rect.and_then(|[vx0, vy0, vx1, vy1]| {
                 let area = (vx1.saturating_sub(vx0) as u64) * (vy1.saturating_sub(vy0) as u64);
@@ -948,29 +989,32 @@ impl CanvasState {
                 self.scrub_proxy_active = false;
                 self.scrub_partial_pending = true;
                 if !pointer_held {
-                    ctx.request_repaint();
+                    ctx.request_repaint_after(std::time::Duration::from_millis(145));
                 }
                 return;
             }
 
-            // Zoomed way out on a giant photo: 1800px proxy is already finer than the display pixels!
+            // Zoomed out on a giant photo: 2400px supersampled (default, zero pixelation!) or 1200px (Fast Performance Mode)
             let need_proxy_render = slider_moved || self.scrub_proxy_tex.is_none();
             if need_proxy_render {
                 let synced = match &mut self.scrub_proxy_doc {
-                    Some((ref mut pdoc, sc)) => pdoc.sync_proxy_metadata_from(doc, *sc),
-                    None => false,
+                    Some((ref mut pdoc, sc, max_s)) if *max_s == target_proxy_side => {
+                        pdoc.sync_proxy_metadata_from(doc, *sc)
+                    }
+                    _ => false,
                 };
                 if !synced {
-                    self.scrub_proxy_doc = Some(doc.build_fast_proxy(1800));
+                    let (pdoc, sc) = doc.build_fast_proxy(target_proxy_side);
+                    self.scrub_proxy_doc = Some((pdoc, sc, target_proxy_side));
                 }
-                if let Some((ref pdoc, _)) = self.scrub_proxy_doc {
+                if let Some((ref pdoc, _, _)) = self.scrub_proxy_doc {
                     let comp = pdoc.composite();
                     let ci = Self::make_display_color_image(self.monitor_icc.as_deref(), comp.width as usize, comp.height as usize, &comp.data);
                     match &mut self.scrub_proxy_tex {
                         Some(tex) => tex.set(ci, TextureOptions::LINEAR),
                         None => self.scrub_proxy_tex = Some(ctx.load_texture("kroma_scrub_proxy", ci, TextureOptions::LINEAR)),
                     }
-                    // Reuse the exact freshly-composited 1800px frame for zero-cost 60 FPS live Scopes!
+                    // Reuse the exact freshly-composited proxy frame for zero-cost 60+ FPS live Scopes!
                     self.scrub_proxy_composite = Some(comp);
                     self.scope_revision = self.scope_revision.wrapping_add(1);
                 }
@@ -978,13 +1022,14 @@ impl CanvasState {
             self.scrub_proxy_active = true;
             self.scrub_partial_pending = false;
             if !pointer_held {
-                ctx.request_repaint();
+                ctx.request_repaint_after(std::time::Duration::from_millis(145));
             }
             return;
         }
 
         // 3. Full-resolution crisp composite
         self.interactive_scrub = false;
+        self.scrub_last_activity = None;
         self.scrub_proxy_active = false;
         self.scrub_partial_pending = false;
         self.scrub_proxy_composite = None;
@@ -1819,8 +1864,11 @@ impl CanvasState {
             }
         }
 
-        // Instant Right-Click Krita Pop-up Wheel (on press — zero stylus jitter misses!)
-        if resp.hovered() && secondary_pressed {
+        // Instant Right-Click Krita Pop-up Wheel on the canvas (never hijacks right-clicks on Rulers!)
+        let hover_on_ruler = self.show_rulers
+            && hover_pos.is_some_and(|p| top_ruler.contains(p) || left_ruler.contains(p) || corner_rect.contains(p));
+        if resp.hovered() && secondary_pressed && !hover_on_ruler {
+            self.guide_menu = None;
             if wheel.center.is_some() {
                 wheel.center = None;
                 wheel.pointer_entered = false;
@@ -1947,6 +1995,8 @@ impl CanvasState {
         // Precision Ruler & Guide Drag Handling (runs cleanly BEFORE canvas tools so zero conflicts!)
         let hover_in_canvas = hover_pos.is_some_and(|p| rect.contains(p));
         let mut hovered_guide: Option<GuideDrag> = None;
+        let del_key_pressed = !ui.ctx().egui_wants_keyboard_input()
+            && ui.ctx().input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
         if let Some(hp) = hover_pos {
             if self.show_rulers && corner_rect.contains(hp) && primary_pressed {
                 self.show_guides = !self.show_guides;
@@ -1957,11 +2007,11 @@ impl CanvasState {
                 };
             }
             if self.show_guides && !self.lock_guides && self.guide_drag == GuideDrag::None {
-                // Check ruler handle tabs first (works with ANY tool including brushes!)
+                // Check ruler handle tabs first (generous 12px hitbox, works with ANY tool including brushes!)
                 if self.show_rulers && top_ruler.contains(hp) {
                     for (i, &gx) in doc.guides_v.iter().enumerate() {
                         let sx = self.doc_to_screen(rect, doc, [gx, 0.0]).x;
-                        if (hp.x - sx).abs() <= 7.0 {
+                        if (hp.x - sx).abs() <= 12.0 {
                             hovered_guide = Some(GuideDrag::Vertical(i));
                             break;
                         }
@@ -1969,7 +2019,7 @@ impl CanvasState {
                 } else if self.show_rulers && left_ruler.contains(hp) {
                     for (i, &gy) in doc.guides_h.iter().enumerate() {
                         let sy = self.doc_to_screen(rect, doc, [0.0, gy]).y;
-                        if (hp.y - sy).abs() <= 7.0 {
+                        if (hp.y - sy).abs() <= 12.0 {
                             hovered_guide = Some(GuideDrag::Horizontal(i));
                             break;
                         }
@@ -1987,7 +2037,7 @@ impl CanvasState {
                 {
                     for (i, &gy) in doc.guides_h.iter().enumerate() {
                         let sy = self.doc_to_screen(rect, doc, [0.0, gy]).y;
-                        if (hp.y - sy).abs() <= 5.0 {
+                        if (hp.y - sy).abs() <= 6.0 {
                             hovered_guide = Some(GuideDrag::Horizontal(i));
                             break;
                         }
@@ -1995,7 +2045,7 @@ impl CanvasState {
                     if hovered_guide.is_none() {
                         for (i, &gx) in doc.guides_v.iter().enumerate() {
                             let sx = self.doc_to_screen(rect, doc, [gx, 0.0]).x;
-                            if (hp.x - sx).abs() <= 5.0 {
+                            if (hp.x - sx).abs() <= 6.0 {
                                 hovered_guide = Some(GuideDrag::Vertical(i));
                                 break;
                             }
@@ -2004,25 +2054,64 @@ impl CanvasState {
                 }
             }
 
+            // Right-Click on any Ruler or Ruler Corner opens a clean Guides Context Menu (easy delete/clear!)
+            if secondary_pressed && hover_on_ruler {
+                wheel.center = None;
+                self.guide_menu = Some((hp, hovered_guide));
+            }
+
+            // Double-click a hovered guide handle (or press Delete/Backspace on it) -> instant removal!
+            let quick_delete_target = if self.guide_drag != GuideDrag::None && del_key_pressed {
+                Some(self.guide_drag)
+            } else if hovered_guide.is_some() && (resp.double_clicked() || del_key_pressed) {
+                hovered_guide
+            } else {
+                None
+            };
+            if let Some(target) = quick_delete_target {
+                match target {
+                    GuideDrag::Horizontal(idx) if idx < doc.guides_h.len() => {
+                        doc.guides_h.remove(idx);
+                        self.did_modify_doc = true;
+                        *status = "Removed horizontal guide.".into();
+                    }
+                    GuideDrag::Vertical(idx) if idx < doc.guides_v.len() => {
+                        doc.guides_v.remove(idx);
+                        self.did_modify_doc = true;
+                        *status = "Removed vertical guide.".into();
+                    }
+                    _ => {}
+                }
+                self.guide_drag = GuideDrag::None;
+                self.guide_drag_is_new = false;
+                hovered_guide = None;
+            }
+
             // Start creating a guide from the ruler OR grabbing an existing guide!
-            if primary_pressed && !mods.ctrl && wheel.center.is_none() && self.guide_drag == GuideDrag::None {
+            if primary_pressed && !mods.ctrl && wheel.center.is_none() && self.guide_drag == GuideDrag::None && self.guide_menu.is_none() {
                 if let Some(hg) = hovered_guide {
                     self.guide_drag = hg;
+                    self.guide_drag_is_new = false;
+                    self.guide_drag_start = hp;
                 } else if self.show_rulers && !self.lock_guides && top_ruler.contains(hp) {
                     let dp = self.screen_to_doc(rect, doc, hp);
                     doc.guides_h.push(dp[1].clamp(0.0, doc.height as f32));
                     self.show_guides = true;
                     self.guide_drag = GuideDrag::Horizontal(doc.guides_h.len() - 1);
+                    self.guide_drag_is_new = true;
+                    self.guide_drag_start = hp;
                 } else if self.show_rulers && !self.lock_guides && left_ruler.contains(hp) {
                     let dp = self.screen_to_doc(rect, doc, hp);
                     doc.guides_v.push(dp[0].clamp(0.0, doc.width as f32));
                     self.show_guides = true;
                     self.guide_drag = GuideDrag::Vertical(doc.guides_v.len() - 1);
+                    self.guide_drag_is_new = true;
+                    self.guide_drag_start = hp;
                 }
             }
         }
 
-        // Active Guide Drag Update / Release (drag back onto ruler to delete!)
+        // Active Guide Drag Update / Release (drag back onto ruler, outside canvas, or click without dragging -> cleanly deleted!)
         if self.guide_drag != GuideDrag::None {
             if primary_down {
                 if let Some(hp) = hover_pos {
@@ -2051,42 +2140,52 @@ impl CanvasState {
                 }
             } else {
                 let on_ruler = hover_pos.is_some_and(|p| self.show_rulers && (top_ruler.contains(p) || left_ruler.contains(p) || corner_rect.contains(p)));
+                let outside_canvas = hover_pos.is_none_or(|p| !rect.contains(p));
+                let accidental_click = self.guide_drag_is_new
+                    && hover_pos.is_none_or(|p| (p - self.guide_drag_start).length() < 8.0);
                 match self.guide_drag {
                     GuideDrag::Horizontal(idx) => {
                         if let Some(&gy) = doc.guides_h.get(idx) {
-                            if on_ruler || gy < -4.0 || gy > doc.height as f32 + 4.0 {
+                            if accidental_click || on_ruler || outside_canvas || gy < -4.0 || gy > doc.height as f32 + 4.0 {
                                 doc.guides_h.remove(idx);
-                                *status = "Removed horizontal guide.".into();
+                                if !accidental_click {
+                                    *status = "Removed horizontal guide.".into();
+                                    self.did_modify_doc = true;
+                                }
                             } else {
                                 doc.guides_h[idx] = gy.clamp(0.0, doc.height as f32);
                                 *status = format!(
-                                    "Horizontal guide placed at Y = {:.0} px ({:.1}%).",
+                                    "Horizontal guide placed at Y = {:.0} px ({:.1}%) — drag back to ruler or double-click handle to remove.",
                                     doc.guides_h[idx],
                                     doc.guides_h[idx] / doc.height.max(1) as f32 * 100.0
                                 );
+                                self.did_modify_doc = true;
                             }
-                            self.did_modify_doc = true;
                         }
                     }
                     GuideDrag::Vertical(idx) => {
                         if let Some(&gx) = doc.guides_v.get(idx) {
-                            if on_ruler || gx < -4.0 || gx > doc.width as f32 + 4.0 {
+                            if accidental_click || on_ruler || outside_canvas || gx < -4.0 || gx > doc.width as f32 + 4.0 {
                                 doc.guides_v.remove(idx);
-                                *status = "Removed vertical guide.".into();
+                                if !accidental_click {
+                                    *status = "Removed vertical guide.".into();
+                                    self.did_modify_doc = true;
+                                }
                             } else {
                                 doc.guides_v[idx] = gx.clamp(0.0, doc.width as f32);
                                 *status = format!(
-                                    "Vertical guide placed at X = {:.0} px ({:.1}%).",
+                                    "Vertical guide placed at X = {:.0} px ({:.1}%) — drag back to ruler or double-click handle to remove.",
                                     doc.guides_v[idx],
                                     doc.guides_v[idx] / doc.width.max(1) as f32 * 100.0
                                 );
+                                self.did_modify_doc = true;
                             }
-                            self.did_modify_doc = true;
                         }
                     }
                     GuideDrag::None => {}
                 }
                 self.guide_drag = GuideDrag::None;
+                self.guide_drag_is_new = false;
             }
         }
 
@@ -3248,10 +3347,13 @@ impl CanvasState {
             if self.guide_drag != GuideDrag::None {
                 if let Some(hp) = hover_pos {
                     let on_ruler = self.show_rulers && (top_ruler.contains(hp) || left_ruler.contains(hp) || corner_rect.contains(hp));
+                    let outside_canvas = !rect.contains(hp);
+                    let mut will_delete = on_ruler || outside_canvas;
                     let txt = match self.guide_drag {
                         GuideDrag::Horizontal(idx) => {
                             let gy = doc.guides_h.get(idx).copied().unwrap_or(0.0);
-                            if on_ruler || gy < -4.0 || gy > doc.height as f32 + 4.0 {
+                            if will_delete || gy < -4.0 || gy > doc.height as f32 + 4.0 {
+                                will_delete = true;
                                 "✕ Release to delete guide".to_string()
                             } else {
                                 format!("Y: {:.0} px ({:.1}%)", gy, gy / doc.height.max(1) as f32 * 100.0)
@@ -3259,7 +3361,8 @@ impl CanvasState {
                         }
                         GuideDrag::Vertical(idx) => {
                             let gx = doc.guides_v.get(idx).copied().unwrap_or(0.0);
-                            if on_ruler || gx < -4.0 || gx > doc.width as f32 + 4.0 {
+                            if will_delete || gx < -4.0 || gx > doc.width as f32 + 4.0 {
+                                will_delete = true;
                                 "✕ Release to delete guide".to_string()
                             } else {
                                 format!("X: {:.0} px ({:.1}%)", gx, gx / doc.width.max(1) as f32 * 100.0)
@@ -3271,9 +3374,14 @@ impl CanvasState {
                         (hp.x + 14.0).clamp(rect.min.x + 8.0, (rect.max.x - 160.0).max(rect.min.x + 8.0)),
                         (hp.y - 26.0).clamp(rect.min.y + 8.0, (rect.max.y - 28.0).max(rect.min.y + 8.0)),
                     );
-                    let pill = Rect::from_min_size(pill_pos, Vec2::new(148.0, 22.0));
-                    painter.rect_filled(pill, CornerRadius::same(4), Color32::from_rgba_unmultiplied(24, 30, 38, 238));
-                    painter.rect_stroke(pill, CornerRadius::same(4), Stroke::new(1.1, Color32::from_rgb(255, 190, 82)), egui::StrokeKind::Inside);
+                    let pill = Rect::from_min_size(pill_pos, Vec2::new(156.0, 22.0));
+                    let border_col = if will_delete {
+                        Color32::from_rgb(245, 95, 95)
+                    } else {
+                        Color32::from_rgb(255, 190, 82)
+                    };
+                    painter.rect_filled(pill, CornerRadius::same(4), Color32::from_rgba_unmultiplied(24, 30, 38, 240));
+                    painter.rect_stroke(pill, CornerRadius::same(4), Stroke::new(1.2, border_col), egui::StrokeKind::Inside);
                     painter.text(pill.center(), egui::Align2::CENTER_CENTER, txt, egui::FontId::proportional(10.5), Color32::WHITE);
                 }
             }
@@ -3436,6 +3544,80 @@ impl CanvasState {
             );
         }
 
+        // Right-Click Ruler & Guides Context Menu (1-click Delete Guide / Clear All Guides / Hide Rulers!)
+        if let Some((menu_pos, target_guide)) = self.guide_menu {
+            let mut close_menu = key_esc;
+            let area_resp = egui::Area::new(egui::Id::unique("kroma_ruler_guide_menu"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(menu_pos)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(180.0);
+                        if let Some(tg) = target_guide {
+                            if ui.button("✕ Remove This Guide").clicked() {
+                                match tg {
+                                    GuideDrag::Horizontal(idx) if idx < doc.guides_h.len() => {
+                                        doc.guides_h.remove(idx);
+                                        self.did_modify_doc = true;
+                                        *status = "Removed horizontal guide.".into();
+                                    }
+                                    GuideDrag::Vertical(idx) if idx < doc.guides_v.len() => {
+                                        doc.guides_v.remove(idx);
+                                        self.did_modify_doc = true;
+                                        *status = "Removed vertical guide.".into();
+                                    }
+                                    _ => {}
+                                }
+                                close_menu = true;
+                            }
+                            ui.separator();
+                        }
+                        let total_guides = doc.guides_h.len() + doc.guides_v.len();
+                        if ui
+                            .add_enabled(total_guides > 0, egui::Button::new(format!("🗑 Clear All Guides ({total_guides})")))
+                            .clicked()
+                        {
+                            doc.guides_h.clear();
+                            doc.guides_v.clear();
+                            self.did_modify_doc = true;
+                            *status = "Cleared all guide lines.".into();
+                            close_menu = true;
+                        }
+                        ui.separator();
+                        if ui.button("✚ Add Center Crosshair").clicked() {
+                            doc.add_center_guides();
+                            self.show_guides = true;
+                            self.did_modify_doc = true;
+                            *status = "Added 50% horizontal & vertical center guides.".into();
+                            close_menu = true;
+                        }
+                        if ui.button("▦ Add Rule of Thirds").clicked() {
+                            doc.add_thirds_guides();
+                            self.show_guides = true;
+                            self.did_modify_doc = true;
+                            *status = "Added Rule of Thirds guides.".into();
+                            close_menu = true;
+                        }
+                        ui.separator();
+                        if ui.checkbox(&mut self.lock_guides, "Lock Guides").changed() {
+                            close_menu = true;
+                        }
+                        if ui.checkbox(&mut self.show_guides, "Show Guides (Ctrl+;)").changed() {
+                            close_menu = true;
+                        }
+                        if ui.checkbox(&mut self.show_rulers, "Show Rulers (Ctrl+R)").changed() {
+                            close_menu = true;
+                        }
+                    });
+                });
+            if primary_pressed && hover_pos.is_some_and(|p| !area_resp.response.rect.contains(p)) {
+                close_menu = true;
+            }
+            if close_menu {
+                self.guide_menu = None;
+            }
+        }
+
         // Non-Intrusive Bottom Canvas Zoom & Navigation Bar (strictly below image viewport!)
         let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(canvas_size.x, footer_h), Sense::hover());
         let bar_p = ui.painter_at(bar_rect);
@@ -3446,7 +3628,7 @@ impl CanvasState {
         );
         let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar_rect.shrink2(Vec2::new(8.0, 2.0))));
         bar_ui.horizontal_centered(|ui| {
-            // Left: Live pixel coordinates & canvas dimensions
+            // Left: Live pixel coordinates & canvas dimensions (+ 1-click Clear Guides pill whenever guides exist!)
             let coord_txt = if let Some(hp) = hover_pos.filter(|&p| rect.contains(p)) {
                 let dp = self.screen_to_doc(rect, doc, hp);
                 format!("{} × {} px   ·   X: {:.0}, Y: {:.0}", doc.width, doc.height, dp[0], dp[1])
@@ -3454,6 +3636,24 @@ impl CanvasState {
                 format!("{} × {} px", doc.width, doc.height)
             };
             ui.label(egui::RichText::new(coord_txt).size(10.5).color(Color32::from_rgb(155, 168, 182)));
+            let guide_count = doc.guides_h.len() + doc.guides_v.len();
+            if guide_count > 0 {
+                ui.add_space(6.0);
+                if ui
+                    .small_button(
+                        egui::RichText::new(format!("✕ Clear Guides ({guide_count})"))
+                            .size(10.0)
+                            .color(Color32::from_rgb(125, 205, 250)),
+                    )
+                    .on_hover_text("Remove all ruler guide lines (tip: right-click any ruler or double-click a guide handle to remove one)")
+                    .clicked()
+                {
+                    doc.guides_h.clear();
+                    doc.guides_v.clear();
+                    self.did_modify_doc = true;
+                    *status = "Cleared all guide lines.".into();
+                }
+            }
 
             // Right: Rescue Fit / 100% / [-] [Logarithmic Zoom Slider] [+]
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

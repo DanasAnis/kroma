@@ -515,6 +515,8 @@ pub struct KromaApp {
     show_guides: bool,
     lock_guides: bool,
     snap_to_guides: bool,
+    /// Optional Performance Mode (OFF by default): uses a lightweight 1200px proxy while dragging Filter/Curves sliders.
+    fast_scrub_preview: bool,
     last_win_title: String,
     stylus_idle_scheduled: bool,
     was_window_focused: bool,
@@ -643,6 +645,7 @@ impl KromaApp {
             show_guides: true,
             lock_guides: false,
             snap_to_guides: true,
+            fast_scrub_preview: false,
             last_win_title: String::new(),
             stylus_idle_scheduled: false,
             was_window_focused: true,
@@ -4775,6 +4778,17 @@ impl eframe::App for KromaApp {
                         self.dialog = ActiveDialog::DisplayColorManagement;
                         ui.close();
                     }
+                    if ui
+                        .checkbox(&mut self.fast_scrub_preview, "⚡ Fast Low-Res Preview While Dragging")
+                        .on_hover_text("Off (Default): razor-sharp full-resolution viewport preview while adjusting Tone Curves & Filter Layers.\nOn: uses a lightweight 1200px proxy while dragging for maximum FPS on very heavy stacks.")
+                        .changed()
+                    {
+                        self.status = if self.fast_scrub_preview {
+                            "Enabled Fast Low-Res Preview while dragging sliders/curves (Performance Mode).".into()
+                        } else {
+                            "Restored Full-Resolution Crisp Preview while adjusting filters & curves.".into()
+                        };
+                    }
                     ui.separator();
                     ui.menu_button("Workspaces (Layouts)", |ui| {
                         if ui.button("💾 Save Current Layout As…").clicked() {
@@ -5142,6 +5156,7 @@ impl eframe::App for KromaApp {
         self.canvas.show_guides = self.show_guides;
         self.canvas.lock_guides = self.lock_guides;
         self.canvas.snap_to_guides = self.snap_to_guides;
+        self.canvas.fast_scrub_preview = self.fast_scrub_preview;
         self.canvas.wb_pick_layer_id = self.thumbs.wb_pick_layer_id;
         self.canvas.cc_pick_layer_id = self.thumbs.cc_ui.pick_layer_id;
         if self.thumbs.cc_ui.request_solve {
@@ -5154,6 +5169,7 @@ impl eframe::App for KromaApp {
             bg.canvas.show_guides = self.show_guides;
             bg.canvas.lock_guides = self.lock_guides;
             bg.canvas.snap_to_guides = self.snap_to_guides;
+            bg.canvas.fast_scrub_preview = self.fast_scrub_preview;
         }
 
         egui::CentralPanel::default()
@@ -5188,11 +5204,21 @@ impl eframe::App for KromaApp {
                     .show_inside(ui, &mut viewer);
             });
 
-        // Two-way read-back if the user toggled guides via a ruler corner click, dragged a guide, or completed a WB Neutral Pick!
+        // Two-way read-back if the user toggled guides/rulers via a ruler corner click or right-click menu!
         if self.canvas.show_guides != self.show_guides {
             self.show_guides = self.canvas.show_guides;
         } else if let Some(bg_changed) = self.background_docs.iter().find(|bg| bg.canvas.show_guides != self.show_guides) {
             self.show_guides = bg_changed.canvas.show_guides;
+        }
+        if self.canvas.show_rulers != self.show_rulers {
+            self.show_rulers = self.canvas.show_rulers;
+        } else if let Some(bg_changed) = self.background_docs.iter().find(|bg| bg.canvas.show_rulers != self.show_rulers) {
+            self.show_rulers = bg_changed.canvas.show_rulers;
+        }
+        if self.canvas.lock_guides != self.lock_guides {
+            self.lock_guides = self.canvas.lock_guides;
+        } else if let Some(bg_changed) = self.background_docs.iter().find(|bg| bg.canvas.lock_guides != self.lock_guides) {
+            self.lock_guides = bg_changed.canvas.lock_guides;
         }
         self.thumbs.wb_pick_layer_id = self.canvas.wb_pick_layer_id;
         self.thumbs.cc_ui.pick_layer_id = self.canvas.cc_pick_layer_id;
@@ -5229,6 +5255,7 @@ impl eframe::App for KromaApp {
                     &self.scopes.hist_luma,
                     &mut self.canvas.dirty_composite,
                     &mut self.canvas.interactive_scrub,
+                    &mut self.fast_scrub_preview,
                     &mut self.doc_dirty,
                 );
             }
