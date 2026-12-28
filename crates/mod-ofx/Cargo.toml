@@ -1,0 +1,11 @@
+[package]
+name = "mod-ofx"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kroma-core.workspace = true
+libloading.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true

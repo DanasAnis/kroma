@@ -1,0 +1,7 @@
+[package]
+name = "mod-transform"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kroma-core.workspace = true

@@ -1,0 +1,8 @@
+[package]
+name = "mod-wavelet"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kroma-core.workspace = true
+rayon.workspace = true

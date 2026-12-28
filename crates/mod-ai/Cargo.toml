@@ -1,0 +1,9 @@
+[package]
+name = "mod-ai"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kroma-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

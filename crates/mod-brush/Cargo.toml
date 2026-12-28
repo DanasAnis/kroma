@@ -1,0 +1,12 @@
+[package]
+name = "mod-brush"
+version.workspace = true
+edition.workspace = true
+description = "Kroma experimental Brush & Eraser plug-in module implementing kroma-core::ToolModule."
+
+[dependencies]
+kroma-core.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true

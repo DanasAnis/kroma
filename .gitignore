@@ -1,0 +1,23 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Optional local G'MIC / helper binaries & AI model weights
+/bin/
+*.onnx
+*.ort
+*.bin
+*.safetensors
+
+# Local project files, test exports & scratch images
+*.kra
+*.ora
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# IDE / editor state
+.vscode/
+.idea/
+*.swp

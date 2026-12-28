@@ -1,0 +1,9 @@
+[package]
+name = "mod-backdrop"
+version.workspace = true
+edition.workspace = true
+description = "Kroma Studio Backdrop & Tone Filter plug-in modules implementing kroma-core::FilterModule."
+
+[dependencies]
+kroma-core.workspace = true
+rayon.workspace = true

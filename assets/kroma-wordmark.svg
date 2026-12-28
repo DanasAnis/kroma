@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 271 271">
+  <title>Kroma Studio — Official Wordmark Badge</title>
+  <defs>
+    <linearGradient id="bgGrad" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#2b313b"/>
+      <stop offset="50%" stop-color="#1b1f26"/>
+      <stop offset="100%" stop-color="#12151a"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#8b9ab0" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#3c4554" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#171b21" stop-opacity="0.75"/>
+    </linearGradient>
+
+    <radialGradient id="cyanSpill" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3daee9" stop-opacity="0.26"/>
+      <stop offset="28%" stop-color="#2d8fd0" stop-opacity="0.15"/>
+      <stop offset="55%" stop-color="#2168ad" stop-opacity="0.055"/>
+      <stop offset="80%" stop-color="#194a85" stop-opacity="0.014"/>
+      <stop offset="100%" stop-color="#123060" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="amberSpill" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff8a2e" stop-opacity="0.24"/>
+      <stop offset="28%" stop-color="#e86424" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#c44222" stop-opacity="0.05"/>
+      <stop offset="80%" stop-color="#962b1c" stop-opacity="0.012"/>
+      <stop offset="100%" stop-color="#701c14" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="prismSpill" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#9fb8ff" stop-opacity="0.20"/>
+      <stop offset="40%" stop-color="#6c8ee8" stop-opacity="0.075"/>
+      <stop offset="75%" stop-color="#4868c8" stop-opacity="0.016"/>
+      <stop offset="100%" stop-color="#304898" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="amberFill" x1="5%" y1="5%" x2="95%" y2="95%">
+      <stop offset="0%" stop-color="#e8527a" stop-opacity="0.84"/>
+      <stop offset="32%" stop-color="#f57a38" stop-opacity="0.90"/>
+      <stop offset="72%" stop-color="#ffae42" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#ffd978" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="amberRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffb8d0" stop-opacity="0.88"/>
+      <stop offset="45%" stop-color="#ffad5c" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#fff0bd" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="amberSpec" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.44"/>
+      <stop offset="42%" stop-color="#ffe0b5" stop-opacity="0.10"/>
+      <stop offset="78%" stop-color="#ff8833" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#fff2c8" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <linearGradient id="cyanFill" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2c58c4" stop-opacity="0.80"/>
+      <stop offset="36%" stop-color="#2986d6" stop-opacity="0.88"/>
+      <stop offset="70%" stop-color="#3daee9" stop-opacity="0.94"/>
+      <stop offset="100%" stop-color="#84d8ff" stop-opacity="0.97"/>
+    </linearGradient>
+    <linearGradient id="cyanRim" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#8aaeff" stop-opacity="0.86"/>
+      <stop offset="48%" stop-color="#5ec2f5" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#e3f6ff" stop-opacity="1.0"/>
+    </linearGradient>
+    <linearGradient id="cyanSpec" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.48"/>
+      <stop offset="45%" stop-color="#bfeaff" stop-opacity="0.11"/>
+      <stop offset="80%" stop-color="#2d7fd0" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#cef0ff" stop-opacity="0.26"/>
+    </linearGradient>
+
+    <linearGradient id="glassFill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f7fbff" stop-opacity="0.96"/>
+      <stop offset="32%" stop-color="#d5e2f2" stop-opacity="0.86"/>
+      <stop offset="62%" stop-color="#a9b8cc" stop-opacity="0.80"/>
+      <stop offset="85%" stop-color="#cfd8e8" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#eef3fa" stop-opacity="0.95"/>
+    </linearGradient>
+    <linearGradient id="glassRim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="1.0"/>
+      <stop offset="35%" stop-color="#c6e8ff" stop-opacity="0.72"/>
+      <stop offset="70%" stop-color="#ffe2c8" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.96"/>
+    </linearGradient>
+    <linearGradient id="glassSheen" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.60"/>
+      <stop offset="28%" stop-color="#d8f0ff" stop-opacity="0.16"/>
+      <stop offset="68%" stop-color="#ffffff" stop-opacity="0.0"/>
+      <stop offset="100%" stop-color="#ffe9d6" stop-opacity="0.30"/>
+    </linearGradient>
+
+    <clipPath id="amberClip">
+      <path d="M115.6976 91.0252L102.2187 104.504C97.1607 109.5621 95.3794 115.9816 98.2401 118.8423L167.39 187.9923C170.2508 190.853 176.6702 189.0717 181.7283 184.0136L195.2072 170.5348C200.2652 165.4767 202.0465 159.0573 199.1858 156.1965L130.0358 87.0466C127.1751 84.1858 120.7556 85.9671 115.6976 91.0252Z"/>
+    </clipPath>
+    <linearGradient id="refractGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.50"/>
+      <stop offset="45%" stop-color="#c4b2ff" stop-opacity="0.40"/>
+      <stop offset="100%" stop-color="#76d2ff" stop-opacity="0.28"/>
+    </linearGradient>
+
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f2f7ff"/>
+      <stop offset="62%" stop-color="#c4d1e2"/>
+      <stop offset="100%" stop-color="#8b9bb0"/>
+    </linearGradient>
+  </defs>
+
+  <path d="M40 256 L231 256 C244.8 256 256 244.8 256 231 L256 40 C256 26.2 244.8 15 231 15 L40 15 C26.2 15 15 26.2 15 40 L15 231 C15 244.8 26.2 256 40 256 Z"
+        fill="url(#bgGrad)" stroke="url(#rimGrad)" stroke-width="2.2"/>
+
+  <ellipse cx="164" cy="82" rx="74" ry="56" transform="rotate(-44 164 82)" fill="url(#cyanSpill)"/>
+  <ellipse cx="158" cy="146" rx="72" ry="54" transform="rotate(44 158 146)" fill="url(#amberSpill)"/>
+  <ellipse cx="128" cy="116" rx="44" ry="44" fill="url(#prismSpill)"/>
+
+  <g>
+    <g transform="translate(0, 4.5)" opacity="0.34">
+      <path d="M115.6976 91.0252L102.2187 104.504C97.1607 109.5621 95.3794 115.9816 98.2401 118.8423L167.39 187.9923C170.2508 190.853 176.6702 189.0717 181.7283 184.0136L195.2072 170.5348C200.2652 165.4767 202.0465 159.0573 199.1858 156.1965L130.0358 87.0466C127.1751 84.1858 120.7556 85.9671 115.6976 91.0252Z" fill="#000000"/>
+      <path d="M104.3453 125.8898L120.0644 141.9042C125.9632 147.9138 132.8467 150.4076 135.4393 147.4744L198.107 76.5719C200.6996 73.6386 198.0194 66.3891 192.1206 60.3795L176.4015 44.3651C170.5027 38.3555 163.6191 35.8617 161.0266 38.7949L98.3589 109.6974C95.7663 112.6307 98.4465 119.8802 104.3453 125.8898Z" fill="#000000"/>
+      <path d="M86.1174 188.8625L109.2753 188.8625C117.9655 188.8625 125.0103 184.5065 125.0103 179.1331L125.0103 49.2465C125.0103 43.873 117.9655 39.517 109.2753 39.517L86.1174 39.517C77.4272 39.517 70.3824 43.873 70.3824 49.2465L70.3824 179.1331C70.3824 184.5065 77.4272 188.8625 86.1174 188.8625Z" fill="#000000"/>
+    </g>
+
+    <path d="M115.6976 91.0252L102.2187 104.504C97.1607 109.5621 95.3794 115.9816 98.2401 118.8423L167.39 187.9923C170.2508 190.853 176.6702 189.0717 181.7283 184.0136L195.2072 170.5348C200.2652 165.4767 202.0465 159.0573 199.1858 156.1965L130.0358 87.0466C127.1751 84.1858 120.7556 85.9671 115.6976 91.0252Z"
+          fill="url(#amberFill)" stroke="url(#amberRim)" stroke-width="1.9"/>
+    <path d="M115.4774 97.1147L108.3082 104.2838C103.624 108.9681 101.9743 114.9131 104.6236 117.5625L165.6119 178.5508C168.2612 181.2001 174.2063 179.5504 178.8905 174.8662L186.0597 167.697C190.744 163.0128 192.3936 157.0677 189.7443 154.4184L128.756 93.4301C126.1067 90.7808 120.1616 92.4304 115.4774 97.1147Z"
+          fill="url(#amberSpec)"/>
+
+    <path d="M104.3453 125.8898L120.0644 141.9042C125.9632 147.9138 132.8467 150.4076 135.4393 147.4744L198.107 76.5719C200.6996 73.6386 198.0194 66.3891 192.1206 60.3795L176.4015 44.3651C170.5027 38.3555 163.6191 35.8617 161.0266 38.7949L98.3589 109.6974C95.7663 112.6307 98.4465 119.8802 104.3453 125.8898Z"
+          fill="url(#cyanFill)" stroke="url(#cyanRim)" stroke-width="1.9"/>
+    <path d="M110.684 126.6291L119.0447 135.1469C124.5076 140.7123 130.8824 143.0218 133.2834 140.3054L188.5545 77.7714C190.9555 75.0549 188.4734 68.3411 183.0106 62.7757L174.6498 54.2579C169.187 48.6925 162.8122 46.3829 160.4112 49.0994L105.14 111.6334C102.7391 114.3499 105.2212 121.0637 110.684 126.6291Z"
+          fill="url(#cyanSpec)"/>
+
+    <g clip-path="url(#amberClip)">
+      <path d="M104.3453 125.8898L120.0644 141.9042C125.9632 147.9138 132.8467 150.4076 135.4393 147.4744L198.107 76.5719C200.6996 73.6386 198.0194 66.3891 192.1206 60.3795L176.4015 44.3651C170.5027 38.3555 163.6191 35.8617 161.0266 38.7949L98.3589 109.6974C95.7663 112.6307 98.4465 119.8802 104.3453 125.8898Z"
+            fill="url(#refractGrad)" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1.2"/>
+    </g>
+
+    <path d="M86.1174 188.8625L109.2753 188.8625C117.9655 188.8625 125.0103 184.5065 125.0103 179.1331L125.0103 49.2465C125.0103 43.873 117.9655 39.517 109.2753 39.517L86.1174 39.517C77.4272 39.517 70.3824 43.873 70.3824 49.2465L70.3824 179.1331C70.3824 184.5065 77.4272 188.8625 86.1174 188.8625Z"
+          fill="url(#glassFill)" stroke="url(#glassRim)" stroke-width="1.9"/>
+    <path d="M91.5377 183.3503L103.855 183.3503C111.903 183.3503 118.4271 179.3162 118.4271 174.3399L118.4271 59.7836C118.4271 54.8073 111.903 50.7732 103.855 50.7732L91.5377 50.7732C83.4897 50.7732 76.9656 54.8073 76.9656 59.7836L76.9656 174.3399C76.9656 179.3162 83.4897 183.3503 91.5377 183.3503Z"
+          fill="url(#glassSheen)"/>
+  </g>
+
+  <path d="M23.5922 208.5378L35.7324 208.5378L35.7324 217.7638L48.4622 208.5378L64.5954 208.5378L50.2845 217.7472L65.2386 232.9518L50.2845 232.9518L42.0035 222.9098L35.7324 226.9899L35.7324 232.9518L23.5922 232.9518L23.5922 208.5378ZM69.4193 232.9518L69.4193 208.5378L89.653 208.5378Q95.2808 208.5378 98.2556 209.1373Q101.2303 209.7369 103.0527 211.3606Q104.8751 212.9843 104.8751 215.3158Q104.8751 217.3475 103.4815 218.8213Q102.0879 220.2952 99.6492 221.2111Q98.0948 221.794 95.388 222.177Q97.5588 222.6266 98.5504 223.0763Q99.2204 223.3761 100.4933 224.3586Q101.7663 225.3412 102.1951 225.8741L108.0642 232.9518L94.3429 232.9518L87.8574 225.491Q86.6246 224.0422 85.6598 223.6092Q84.3467 223.043 82.6851 223.043L81.6131 223.043L81.6131 232.9518L69.4193 232.9518ZM81.6131 218.43L86.7318 218.43Q87.5626 218.43 89.9477 218.0969Q91.1537 217.947 91.9175 217.3308Q92.6813 216.7147 92.6813 215.9153Q92.6813 214.7329 91.4753 214.1001Q90.2693 213.4672 86.9462 213.4672L81.6131 213.4672L81.6131 218.43ZM109.4846 220.7615Q109.4846 214.7829 114.8445 211.4522Q120.2044 208.1215 129.7718 208.1215Q139.5804 208.1215 144.8867 211.3939Q150.193 214.6663 150.193 220.5616Q150.193 224.8416 147.8748 227.5811Q145.5567 230.3206 141.175 231.8443Q136.7932 233.3681 130.2542 233.3681Q123.6079 233.3681 119.253 232.0525Q114.8981 230.7369 112.1913 227.8891Q109.4846 225.0414 109.4846 220.7615ZM121.6247 220.7948Q121.6247 224.4918 123.8357 226.1072Q126.0466 227.7226 129.8522 227.7226Q133.7649 227.7226 135.9089 226.1405Q138.0528 224.5585 138.0528 220.4617Q138.0528 217.0144 135.8151 215.424Q133.5773 213.8336 129.745 213.8336Q126.0734 213.8336 123.8491 215.449Q121.6247 217.0644 121.6247 220.7948ZM156.5981 208.5378L172.5705 208.5378L178.7344 223.3927L184.8715 208.5378L200.7904 208.5378L200.7904 232.9518L190.8746 232.9518L190.8746 214.3332L183.1831 232.9518L174.2053 232.9518L166.5407 214.3332L166.5407 232.9518L156.5981 232.9518L156.5981 208.5378ZM232.7086 228.9217L218.88 228.9217L216.9773 232.9518L204.5691 232.9518L219.3356 208.5378L232.5746 208.5378L247.3411 232.9518L234.6381 232.9518L232.7086 228.9217ZM230.1626 223.6425L225.8211 214.8661L221.5064 223.6425L230.1626 223.6425Z"
+        fill="url(#textGrad)" fill-rule="evenodd" transform="translate(0, 3)"/>
+</svg>

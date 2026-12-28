@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kroma-core",
+    "crates/mod-brush",
+    "crates/mod-retouch",
+    "crates/mod-wavelet",
+    "crates/mod-backdrop",
+    "crates/mod-ai",
+    "crates/mod-kra",
+    "crates/mod-transform",
+    "crates/mod-liquify",
+    "crates/mod-gmic",
+    "crates/mod-ofx",
+    "app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/DanasAnis/kroma"
+
+[workspace.dependencies]
+rayon = "1.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff", "webp"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+eframe = "0.38"
+egui = "0.38"
+egui_dock = { version = "0.23", features = ["serde"] }
+rfd = "0.18"
+libloading = "0.8"
+resvg = "0.45"
+kroma-core = { path = "crates/kroma-core" }
+mod-brush = { path = "crates/mod-brush" }
+mod-retouch = { path = "crates/mod-retouch" }
+mod-wavelet = { path = "crates/mod-wavelet" }
+mod-backdrop = { path = "crates/mod-backdrop" }
+mod-ai = { path = "crates/mod-ai" }
+mod-kra = { path = "crates/mod-kra" }
+mod-transform = { path = "crates/mod-transform" }
+mod-liquify = { path = "crates/mod-liquify" }
+mod-gmic = { path = "crates/mod-gmic" }
+mod-ofx = { path = "crates/mod-ofx" }
+
+[profile.release]
+strip = "symbols"

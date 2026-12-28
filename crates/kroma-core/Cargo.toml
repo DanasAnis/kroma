@@ -1,0 +1,11 @@
+[package]
+name = "kroma-core"
+version.workspace = true
+edition.workspace = true
+description = "The stable Frame of Kroma: Document, Layers, Masks, History, and the Plug-in Module Contract."
+
+[dependencies]
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libloading.workspace = true
