@@ -217,3 +217,106 @@ pub fn draw_tool_icon(p: &Painter, rect: Rect, tool_id: &str, col: Color32) {
         }
     }
 }
+
+/// Crisp vector icons for Kroma's Blender-style Right Studio Vertical Icon Rail!
+pub fn draw_studio_tab_icon(p: &Painter, rect: Rect, kind: &str, col: Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height()) * 0.42;
+    let st = Stroke::new(1.6, col);
+    let thin = Stroke::new(1.25, col);
+
+    match kind {
+        "adv_color" => {
+            // Color Wheel ring + inner SV triangle
+            p.circle_stroke(c, s * 0.88, Stroke::new(2.2, col));
+            let a = c + Vec2::new(0.0, -s * 0.56);
+            let b = c + Vec2::new(s * 0.50, s * 0.34);
+            let d = c + Vec2::new(-s * 0.50, s * 0.34);
+            p.line_segment([a, b], thin);
+            p.line_segment([b, d], thin);
+            p.line_segment([d, a], thin);
+        }
+        "specific_color" => {
+            // 3 Horizontal RGB Sliders
+            for (i, pos_t) in [(-0.52, 0.25), (0.0, -0.20), (0.52, 0.40)] {
+                let y = c.y + i * s;
+                p.line_segment([Pos2::new(c.x - s * 0.82, y), Pos2::new(c.x + s * 0.82, y)], thin);
+                p.circle_filled(Pos2::new(c.x + pos_t * s, y), 2.5, col);
+            }
+        }
+        "scopes" => {
+            // Broadcast Waveform / Scopes frame + trace
+            let b = Rect::from_center_size(c, Vec2::new(s * 1.68, s * 1.38));
+            p.rect_stroke(b, 2.0, thin, egui::StrokeKind::Middle);
+            let pts = vec![
+                Pos2::new(b.min.x + 2.0, c.y + s * 0.22),
+                Pos2::new(b.min.x + b.width() * 0.28, c.y - s * 0.28),
+                Pos2::new(b.min.x + b.width() * 0.52, c.y + s * 0.14),
+                Pos2::new(b.min.x + b.width() * 0.74, c.y - s * 0.38),
+                Pos2::new(b.max.x - 2.0, c.y + s * 0.08),
+            ];
+            p.add(egui::Shape::line(pts, st));
+        }
+        "ofx" => {
+            // Film Strip / OpenFX Plug-in Badge
+            let b = Rect::from_center_size(c, Vec2::new(s * 1.62, s * 1.34));
+            p.rect_stroke(b, 2.0, st, egui::StrokeKind::Middle);
+            let x_l = b.min.x + b.width() * 0.26;
+            let x_r = b.max.x - b.width() * 0.26;
+            p.line_segment([Pos2::new(x_l, b.min.y), Pos2::new(x_l, b.max.y)], thin);
+            p.line_segment([Pos2::new(x_r, b.min.y), Pos2::new(x_r, b.max.y)], thin);
+            p.line_segment([Pos2::new(b.min.x, c.y), Pos2::new(x_l, c.y)], thin);
+            p.line_segment([Pos2::new(x_r, c.y), Pos2::new(b.max.x, c.y)], thin);
+            p.circle_filled(c, 2.1, col);
+        }
+        "actions" => {
+            // Studio Wand / Lightning Action
+            p.line_segment([c + Vec2::new(-s * 0.75, s * 0.75), c + Vec2::new(s * 0.32, -s * 0.32)], Stroke::new(2.1, col));
+            let tip = c + Vec2::new(s * 0.52, -s * 0.52);
+            p.line_segment([tip + Vec2::new(0.0, -s * 0.36), tip + Vec2::new(0.0, s * 0.36)], thin);
+            p.line_segment([tip + Vec2::new(-s * 0.36, 0.0), tip + Vec2::new(s * 0.36, 0.0)], thin);
+        }
+        "ai" => {
+            // 4-Point AI Sparkle Star + small satellite star
+            let pts = vec![
+                c + Vec2::new(0.0, -s * 0.85),
+                c + Vec2::new(s * 0.24, -s * 0.24),
+                c + Vec2::new(s * 0.85, 0.0),
+                c + Vec2::new(s * 0.24, s * 0.24),
+                c + Vec2::new(0.0, s * 0.85),
+                c + Vec2::new(-s * 0.24, s * 0.24),
+                c + Vec2::new(-s * 0.85, 0.0),
+                c + Vec2::new(-s * 0.24, -s * 0.24),
+                c + Vec2::new(0.0, -s * 0.85),
+            ];
+            p.add(egui::Shape::line(pts, st));
+            p.circle_filled(c + Vec2::new(s * 0.62, -s * 0.62), 1.8, col);
+        }
+        "brushes" => {
+            // Studio Brush Presets (curved stroke + tip)
+            let a = c + Vec2::new(-s * 0.78, s * 0.52);
+            let b = c + Vec2::new(-s * 0.12, -s * 0.42);
+            let d = c + Vec2::new(s * 0.22, s * 0.24);
+            let e = c + Vec2::new(s * 0.78, -s * 0.48);
+            p.add(egui::Shape::line(vec![a, b, d, e], Stroke::new(2.1, col)));
+            p.circle_filled(e, 2.3, col);
+        }
+        "layers" => {
+            // Stacked Diamond Layers (classic Krita/Blender Layers icon!)
+            for dy in [-s * 0.44, 0.0, s * 0.44] {
+                let top = c + Vec2::new(0.0, dy - s * 0.30);
+                let right = c + Vec2::new(s * 0.82, dy);
+                let bot = c + Vec2::new(0.0, dy + s * 0.30);
+                let left = c + Vec2::new(-s * 0.82, dy);
+                if dy < 0.0 {
+                    p.add(egui::Shape::line(vec![top, right, bot, left, top], st));
+                } else {
+                    p.add(egui::Shape::line(vec![left, bot, right], thin));
+                }
+            }
+        }
+        _ => {
+            p.circle_stroke(c, s * 0.65, st);
+        }
+    }
+}

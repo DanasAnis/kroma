@@ -200,6 +200,40 @@ pub enum AdjustmentSpec {
         /// Global warp strength multiplier (`0.0..=2.0`, default `1.0`).
         strength: f32,
     },
+    /// Native Kinema Color Punch Filter Layer (Oklab Vibrance, Subtractive Dye Density, Wetness, Grit, Sweet/Moody, Skin Guard & Black/White Mono!).
+    KinemaColorPunch {
+        color_punch: f32,  // 0.0..=1.5
+        sub_density: f32,  // 0.0..=1.0
+        wetness: f32,      // 0.0..=1.0
+        grit: f32,         // 0.0..=1.0
+        sweetness: f32,    // -1.0..=+1.0
+        protect_skin: f32, // 0.0..=1.0
+        black_mono: f32,   // 0.0..=1.0
+        white_mono: f32,   // 0.0..=1.0
+    },
+    /// Native Kinema Neon Filter Layer (80s/90s Panavision Anamorphic Flares, 4-Pt Star Filter, Prism Edge CA, Silver ENR, Dual-Illuminant Moods & Emissive Neon Glow!).
+    KinemaNeon {
+        anamorphic: f32, // 0.0..=1.5
+        flare_tint: crate::kinema_fx::KinemaFlareTint,
+        flare_thresh: f32, // 0.25..=0.96
+        flare_span: f32,   // 0.25..=2.0
+        star_filter: f32,  // 0.0..=1.0
+        prism_edge: f32,   // 0.0..=1.0
+        silver_enr: f32,   // 0.0..=1.0
+        mood: crate::kinema_fx::KinemaNeonMood,
+        mood_mix: f32,   // 0.0..=1.0
+        neon_glow: f32,  // 0.0..=1.0
+        skin_guard: f32, // 0.0..=1.0
+        black_mono: f32, // 0.0..=1.0
+    },
+    /// Native Kinema Skin Tone Perfector (Universal Fitzpatrick I–VI Oklab I-Line alignment, Golden/Rosy balance, Uniformity, Subtractive Richness & Face Dodge/Burn!).
+    KinemaSkinPerfector {
+        tone_correct: f32, // 0.0..=1.0
+        warmth_rosy: f32,  // -1.0..=+1.0
+        richness: f32,     // -1.0..=+1.0
+        uniformity: f32,   // 0.0..=1.0
+        luma_lift: f32,    // -0.5..=+0.5
+    },
 }
 
 impl AdjustmentSpec {
@@ -345,6 +379,46 @@ impl AdjustmentSpec {
         }
     }
 
+    pub fn default_kinema_color_punch() -> Self {
+        Self::KinemaColorPunch {
+            color_punch: 0.45,
+            sub_density: 0.35,
+            wetness: 0.25,
+            grit: 0.0,
+            sweetness: 0.15,
+            protect_skin: 0.65,
+            black_mono: 0.0,
+            white_mono: 0.0,
+        }
+    }
+
+    pub fn default_kinema_neon() -> Self {
+        Self::KinemaNeon {
+            anamorphic: 0.40,
+            flare_tint: crate::kinema_fx::KinemaFlareTint::CobaltBlue,
+            flare_thresh: 0.72,
+            flare_span: 1.0,
+            star_filter: 0.15,
+            prism_edge: 0.20,
+            silver_enr: 0.25,
+            mood: crate::kinema_fx::KinemaNeonMood::Tungsten800T,
+            mood_mix: 0.45,
+            neon_glow: 0.30,
+            skin_guard: 0.75,
+            black_mono: 0.40,
+        }
+    }
+
+    pub fn default_kinema_skin_perfector() -> Self {
+        Self::KinemaSkinPerfector {
+            tone_correct: 0.45,
+            warmth_rosy: 0.0,
+            richness: 0.10,
+            uniformity: 0.25,
+            luma_lift: 0.0,
+        }
+    }
+
     pub fn liquify_from_mesh(gw: usize, gh: usize, disp: Vec<[f32; 2]>) -> Self {
         Self::Liquify {
             gw: gw.clamp(2, 512) as u16,
@@ -360,6 +434,10 @@ impl AdjustmentSpec {
             Self::LensBlur { radius_px, .. } => *radius_px > 0.05,
             Self::Liquify { disp, strength, .. } => {
                 strength.abs() > 1e-4 && disp.iter().any(|d| d[0].abs() > 1e-5 || d[1].abs() > 1e-5)
+            }
+            Self::KinemaColorPunch { wetness, grit, .. } => *wetness > 0.005 || *grit > 0.005,
+            Self::KinemaNeon { anamorphic, star_filter, prism_edge, neon_glow, .. } => {
+                *anamorphic > 0.001 || *star_filter > 0.001 || *prism_edge > 0.001 || *neon_glow > 0.001
             }
             _ => false,
         }
@@ -380,6 +458,18 @@ impl AdjustmentSpec {
                     0.0
                 } else {
                     (max_d * strength.abs() * 4096.0).clamp(16.0, 96.0)
+                }
+            }
+            Self::KinemaColorPunch { wetness, grit, .. } => {
+                if *wetness > 0.005 || *grit > 0.005 { 24.0 } else { 0.0 }
+            }
+            Self::KinemaNeon { anamorphic, star_filter, prism_edge, neon_glow, .. } => {
+                if *anamorphic > 0.001 || *star_filter > 0.001 || *neon_glow > 0.001 {
+                    48.0
+                } else if *prism_edge > 0.001 {
+                    20.0
+                } else {
+                    0.0
                 }
             }
             _ => 0.0,
@@ -418,6 +508,9 @@ impl AdjustmentSpec {
             Self::ColorMixer { .. } => "8-Hue Color Mixer",
             Self::ColorCalibration { .. } => "ColorChecker Calibration",
             Self::Liquify { .. } => "Liquify Warp",
+            Self::KinemaColorPunch { .. } => "Kinema Color Punch",
+            Self::KinemaNeon { .. } => "Kinema Neon Optics",
+            Self::KinemaSkinPerfector { .. } => "Kinema Skin Perfector",
         }
     }
 }
@@ -1096,6 +1189,58 @@ pub fn apply_adjustment_rgb(spec: &AdjustmentSpec, rgb: [f32; 3]) -> [f32; 3] {
             let mat = crate::colorchecker::blend_ccm_with_identity(ccm, strength);
             crate::colorchecker::apply_ccm_srgb([r, g, b], &mat, preserve_luma)
         }
+        AdjustmentSpec::KinemaColorPunch {
+            color_punch,
+            sub_density,
+            wetness,
+            grit,
+            sweetness,
+            protect_skin,
+            black_mono,
+            white_mono,
+        } => crate::kinema_fx::apply_kinema_color_punch_pixel(
+            [r, g, b],
+            color_punch,
+            sub_density,
+            wetness,
+            grit,
+            sweetness,
+            protect_skin,
+            black_mono,
+            white_mono,
+            None,
+        ),
+        AdjustmentSpec::KinemaNeon {
+            silver_enr,
+            mood,
+            mood_mix,
+            neon_glow,
+            skin_guard,
+            black_mono,
+            ..
+        } => crate::kinema_fx::apply_kinema_neon_lab_pixel(
+            [r, g, b],
+            silver_enr,
+            mood,
+            mood_mix,
+            neon_glow,
+            skin_guard,
+            black_mono,
+        ),
+        AdjustmentSpec::KinemaSkinPerfector {
+            tone_correct,
+            warmth_rosy,
+            richness,
+            uniformity,
+            luma_lift,
+        } => crate::kinema_fx::apply_kinema_skin_perfector_rgb(
+            [r, g, b],
+            tone_correct,
+            warmth_rosy,
+            richness,
+            uniformity,
+            luma_lift,
+        ),
         AdjustmentSpec::GaussianBlur { .. }
         | AdjustmentSpec::LensBlur { .. }
         | AdjustmentSpec::Liquify { .. } => [r, g, b],
@@ -1656,6 +1801,62 @@ pub fn apply_spatial_filter_region_rgba(
         AdjustmentSpec::Liquify { gw, gh, disp, strength } => {
             liquify_warp_region_rgba_f32(src, rx0, ry0, rw, rh, doc_w, doc_h, *gw as usize, *gh as usize, disp, *strength)
         }
+        AdjustmentSpec::KinemaColorPunch {
+            color_punch,
+            sub_density,
+            wetness,
+            grit,
+            sweetness,
+            protect_skin,
+            black_mono,
+            white_mono,
+        } => crate::kinema_fx::render_kinema_color_punch_region_rgba_f32(
+            src,
+            rw,
+            rh,
+            *color_punch,
+            *sub_density,
+            *wetness,
+            *grit,
+            *sweetness,
+            *protect_skin,
+            *black_mono,
+            *white_mono,
+        ),
+        AdjustmentSpec::KinemaNeon {
+            anamorphic,
+            flare_tint,
+            flare_thresh,
+            flare_span,
+            star_filter,
+            prism_edge,
+            silver_enr,
+            mood,
+            mood_mix,
+            neon_glow,
+            skin_guard,
+            black_mono,
+        } => crate::kinema_fx::render_kinema_neon_region_rgba_f32(
+            src,
+            rx0,
+            ry0,
+            rw,
+            rh,
+            doc_w,
+            doc_h,
+            *anamorphic,
+            *flare_tint,
+            *flare_thresh,
+            *flare_span,
+            *star_filter,
+            *prism_edge,
+            *silver_enr,
+            *mood,
+            *mood_mix,
+            *neon_glow,
+            *skin_guard,
+            *black_mono,
+        ),
         _ => src.to_vec(),
     }
 }

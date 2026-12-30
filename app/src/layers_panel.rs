@@ -17,7 +17,7 @@ use kroma_core::{
     eval_curve_nodes, load_color_calibration_presets, save_color_calibration_presets,
     white_balance_kelvin, AdjustmentSpec, BlendMode, BokehShape, ColorCalibrationPreset,
     ColorCheckerChart, Document, DodgeBurnRange, FileLayerSpec, FillSpec, GradientKind, History,
-    LayerKind, LayerMask, RgbaImage,
+    KinemaFlareTint, KinemaNeonMood, LayerKind, LayerMask, RgbaImage,
 };
 
 /// Opens a file picker and adds a Linked File Layer (`.svg`, `.kra`, `.ora`, `.png`, `.jpg`, `.tif`, `.webp`, `.xcf`, `.psd`)!
@@ -839,6 +839,21 @@ pub fn show_krita_layers_docker(
                                 ctx_cmd = Some(LayerCtxCmd::AddFilter(idx, "Liquify Warp", AdjustmentSpec::default_liquify()));
                                 ui.close();
                             }
+                            ui.separator();
+                            ui.menu_button("🎞 Kinema Optics & Color", |ui| {
+                                if ui.button("⚡ Kinema Color Punch (Oklab Pop / Density / Wetness)…").clicked() {
+                                    ctx_cmd = Some(LayerCtxCmd::AddFilter(idx, "Kinema Color Punch", AdjustmentSpec::default_kinema_color_punch()));
+                                    ui.close();
+                                }
+                                if ui.button("🌃 Kinema Neon (Anamorphic Flares / ENR / Moods)…").clicked() {
+                                    ctx_cmd = Some(LayerCtxCmd::AddFilter(idx, "Kinema Neon", AdjustmentSpec::default_kinema_neon()));
+                                    ui.close();
+                                }
+                                if ui.button("✨ Kinema Skin Tone Perfector (Fitzpatrick I–VI)…").clicked() {
+                                    ctx_cmd = Some(LayerCtxCmd::AddFilter(idx, "Kinema Skin Perfector", AdjustmentSpec::default_kinema_skin_perfector()));
+                                    ui.close();
+                                }
+                            });
                         });
                         ui.menu_button("🎨 Add Fill Layer", |ui| {
                             if ui.button("Solid Color Fill…").clicked() {
@@ -1296,6 +1311,21 @@ pub fn show_krita_layers_docker(
                 thumbs.request_activate_liquify = true;
                 ui.close();
             }
+            ui.separator();
+            ui.menu_button("🎞 Kinema Optics & Color", |ui| {
+                if ui.button("⚡ Kinema Color Punch (Oklab Pop / Density / Wetness)…").clicked() {
+                    add_adj("Kinema Color Punch", AdjustmentSpec::default_kinema_color_punch());
+                    ui.close();
+                }
+                if ui.button("🌃 Kinema Neon (Anamorphic Flares / ENR / Moods)…").clicked() {
+                    add_adj("Kinema Neon", AdjustmentSpec::default_kinema_neon());
+                    ui.close();
+                }
+                if ui.button("✨ Kinema Skin Tone Perfector (Fitzpatrick I–VI)…").clicked() {
+                    add_adj("Kinema Skin Perfector", AdjustmentSpec::default_kinema_skin_perfector());
+                    ui.close();
+                }
+            });
         });
         ui.menu_button("+Fill", |ui| {
             let mut add_fill = |name: &str, spec: FillSpec| {
@@ -1577,6 +1607,9 @@ pub fn show_layer_properties_popup(
                                 AdjustmentSpec::ColorMixer { .. } => AdjustmentSpec::default_color_mixer(),
                                 AdjustmentSpec::ColorCalibration { .. } => AdjustmentSpec::default_color_calibration(),
                                 AdjustmentSpec::Liquify { .. } => AdjustmentSpec::default_liquify(),
+                                AdjustmentSpec::KinemaColorPunch { .. } => AdjustmentSpec::default_kinema_color_punch(),
+                                AdjustmentSpec::KinemaNeon { .. } => AdjustmentSpec::default_kinema_neon(),
+                                AdjustmentSpec::KinemaSkinPerfector { .. } => AdjustmentSpec::default_kinema_skin_perfector(),
                             };
                             thumbs.curve_selected_node = None;
                             thumbs.curve_dragging_node = None;
@@ -1589,6 +1622,9 @@ pub fn show_layer_properties_popup(
                                 | AdjustmentSpec::GaussianBlur { .. }
                                 | AdjustmentSpec::LensBlur { .. }
                                 | AdjustmentSpec::Liquify { .. }
+                                | AdjustmentSpec::KinemaColorPunch { .. }
+                                | AdjustmentSpec::KinemaNeon { .. }
+                                | AdjustmentSpec::KinemaSkinPerfector { .. }
                         ) {
                             if ui
                                 .button("🎭 Mask Black (Paint Effect)")
@@ -1956,20 +1992,17 @@ fn show_precision_adjustment_editor(
                 (1.0 - (pt.y - rect.min.y) / rect.height()).clamp(0.0, 1.0),
             ];
 
-            // 1. Double-Click anywhere on graph -> Insert brand-new user node!
-            if resp.double_clicked() {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    let np = from_screen(pos);
-                    // Avoid stacking right on top of an existing node's X
-                    if active_nodes.len() < 32 && !active_nodes.iter().any(|n| (n[0] - np[0]).abs() < 0.025) {
-                        active_nodes.push(np);
-                        active_nodes.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
-                        let new_i = active_nodes.iter().position(|n| (n[0] - np[0]).abs() < 1e-4);
-                        *selected_node = new_i;
-                        changed = true;
-                    }
-                }
-            }
+            // 1. Hover feedback: find nearest existing node for grab/remove, or show live curve snap dot!
+            let hover_pos_in_graph = resp.hover_pos().filter(|p| rect.contains(*p));
+            let nearest_node = hover_pos_in_graph.and_then(|pos| {
+                active_nodes
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (i, (to_screen(*n) - pos).length()))
+                    .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                    .filter(|&(_, d)| d <= 14.0)
+                    .map(|(i, _)| i)
+            });
 
             // 2. Right-Click an interior node -> Delete that node cleanly!
             if resp.secondary_clicked() {
@@ -1984,7 +2017,7 @@ fn show_precision_adjustment_editor(
                             da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
                         })
                     {
-                        if (to_screen(active_nodes[hit_i]) - pos).length() <= 14.0 {
+                        if (to_screen(active_nodes[hit_i]) - pos).length() <= 16.0 {
                             active_nodes.remove(hit_i);
                             *selected_node = None;
                             *dragging_node = None;
@@ -1994,21 +2027,53 @@ fn show_precision_adjustment_editor(
                 }
             }
 
-            // 3. Left-Press / Drag -> Select & move nearest node smoothly!
+            // 3. Delete / Backspace key removes currently selected interior node!
+            if let Some(si) = *selected_node {
+                if si > 0
+                    && si + 1 < active_nodes.len()
+                    && !ui.ctx().egui_wants_keyboard_input()
+                    && ui.ctx().input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace))
+                {
+                    active_nodes.remove(si);
+                    *selected_node = None;
+                    *dragging_node = None;
+                    changed = true;
+                }
+            }
+
+            // 4. Graycard-Style Single-Click & Drag!
+            //    - Click/drag near an existing node (<=14px) -> grab & drag it immediately.
+            //    - Single-click anywhere else on the graph -> insert a new node AND start dragging it in one fluid motion!
             let primary_down = ui.ctx().input(|i| i.pointer.primary_down());
-            if resp.drag_started() || (resp.clicked() && !resp.double_clicked()) {
-                if let Some(pos) = resp.interact_pointer_pos() {
-                    if let Some((best_i, best_d)) = active_nodes
+            let primary_pressed = ui.ctx().input(|i| i.pointer.primary_pressed());
+            let pressed_on_graph = primary_pressed && hover_pos_in_graph.is_some();
+            if pressed_on_graph || (resp.drag_started() && dragging_node.is_none()) {
+                if let Some(pos) = resp.interact_pointer_pos().or(hover_pos_in_graph) {
+                    let existing = active_nodes
                         .iter()
                         .enumerate()
                         .map(|(i, n)| (i, (to_screen(*n) - pos).length()))
-                        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-                    {
-                        if best_d <= 18.0 {
-                            *selected_node = Some(best_i);
-                            if resp.drag_started() {
-                                *dragging_node = Some(best_i);
-                            }
+                        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+                    if let Some((best_i, _best_d)) = existing.filter(|&(_, d)| d <= 14.0) {
+                        *selected_node = Some(best_i);
+                        *dragging_node = Some(best_i);
+                    } else {
+                        let np = from_screen(pos);
+                        // If very close in X to an existing node, grab that node instead of stacking; otherwise insert!
+                        if let Some((near_x_i, _)) = active_nodes
+                            .iter()
+                            .enumerate()
+                            .find(|(_, n)| (n[0] - np[0]).abs() < 0.022)
+                        {
+                            *selected_node = Some(near_x_i);
+                            *dragging_node = Some(near_x_i);
+                        } else if active_nodes.len() < 32 {
+                            active_nodes.push(np);
+                            active_nodes.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap_or(std::cmp::Ordering::Equal));
+                            let new_i = active_nodes.iter().position(|n| (n[0] - np[0]).abs() < 1e-4);
+                            *selected_node = new_i;
+                            *dragging_node = new_i;
+                            changed = true;
                         }
                     }
                 }
@@ -2041,11 +2106,25 @@ fn show_precision_adjustment_editor(
             }
             p.add(egui::Shape::line(curve_pts, Stroke::new(2.2, active_col)));
 
+            // Subtle hover ghost dot on the curve so you can see exactly where a single-click will add a node!
+            if dragging_node.is_none() && nearest_node.is_none() {
+                if let Some(hp) = hover_pos_in_graph {
+                    let hx = ((hp.x - rect.min.x) / rect.width()).clamp(0.0, 1.0);
+                    let hy = eval_curve_nodes(active_nodes, hx);
+                    let ghost_pt = to_screen([hx, hy]);
+                    p.circle_stroke(
+                        ghost_pt,
+                        5.0,
+                        Stroke::new(1.3, Color32::from_rgba_unmultiplied(120, 210, 255, 175)),
+                    );
+                }
+            }
+
             // Draw user control nodes
             for (i, &n) in active_nodes.iter().enumerate() {
                 let pt = to_screen(n);
-                let is_sel = *selected_node == Some(i) || *dragging_node == Some(i);
-                let r = if is_sel { 6.0 } else { 4.8 };
+                let is_sel = *selected_node == Some(i) || *dragging_node == Some(i) || nearest_node == Some(i);
+                let r = if is_sel { 6.2 } else { 4.8 };
                 p.circle_filled(pt, r, if is_sel { Color32::from_rgb(61, 195, 255) } else { Color32::WHITE });
                 p.circle_stroke(pt, r, Stroke::new(1.5, Color32::from_rgb(24, 30, 38)));
             }
@@ -2072,7 +2151,7 @@ fn show_precision_adjustment_editor(
                     }
                 } else {
                     ui.label(
-                        egui::RichText::new("Double-click graph to add node · Drag to adjust · Right-click node to delete")
+                        egui::RichText::new("Click & drag anywhere to add/move node · Right-click or Delete to remove")
                             .size(10.0)
                             .color(Color32::from_rgb(155, 168, 182)),
                     );
@@ -2790,6 +2869,264 @@ fn show_precision_adjustment_editor(
             ui.add_space(4.0);
             ui.label(
                 egui::RichText::new("Non-Destructive Liquify: select this layer with the Liquify tool to push, pinch, bloat, twirl, or reconstruct anytime. Toggle the eye icon, lower Opacity, or paint a Transparency Mask without touching original pixels!")
+                    .size(10.0)
+                    .color(Color32::from_rgb(155, 180, 200)),
+            );
+        }
+        AdjustmentSpec::KinemaColorPunch {
+            color_punch,
+            sub_density,
+            wetness,
+            grit,
+            sweetness,
+            protect_skin,
+            black_mono,
+            white_mono,
+        } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Presets:").size(10.5).color(Color32::from_rgb(165, 180, 195)));
+                if ui.small_button("Pop & Sweet").clicked() {
+                    *color_punch = 0.55;
+                    *sub_density = 0.35;
+                    *wetness = 0.25;
+                    *grit = 0.0;
+                    *sweetness = 0.30;
+                    *protect_skin = 0.70;
+                    *black_mono = 0.15;
+                    *white_mono = 0.15;
+                    changed = true;
+                }
+                if ui.small_button("Wet & Glossy").clicked() {
+                    *color_punch = 0.45;
+                    *sub_density = 0.50;
+                    *wetness = 0.65;
+                    *grit = 0.18;
+                    *sweetness = -0.10;
+                    *protect_skin = 0.75;
+                    *black_mono = 0.40;
+                    *white_mono = 0.25;
+                    changed = true;
+                }
+                if ui.small_button("Moody Slate").clicked() {
+                    *color_punch = 0.30;
+                    *sub_density = 0.55;
+                    *wetness = 0.45;
+                    *grit = 0.30;
+                    *sweetness = -0.65;
+                    *protect_skin = 0.75;
+                    *black_mono = 0.60;
+                    *white_mono = 0.35;
+                    changed = true;
+                }
+                if ui.small_button("Editorial Ink").clicked() {
+                    *color_punch = 0.35;
+                    *sub_density = 0.60;
+                    *wetness = 0.0;
+                    *grit = 0.0;
+                    *sweetness = 0.05;
+                    *protect_skin = 0.80;
+                    *black_mono = 0.75;
+                    *white_mono = 0.50;
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Color Punch", egui::Slider::new(color_punch, 0.0..=1.5), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Subtractive Density", egui::Slider::new(sub_density, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Wetness / Gloss", egui::Slider::new(wetness, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Tactile Grit", egui::Slider::new(grit, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Moody ↔ Sweet", egui::Slider::new(sweetness, -1.0..=1.0), Some(inner_w)).changed();
+            ui.separator();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Skin Protection", egui::Slider::new(protect_skin, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Black Mono", egui::Slider::new(black_mono, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "White Mono", egui::Slider::new(white_mono, 0.0..=1.0), Some(inner_w)).changed();
+        }
+        AdjustmentSpec::KinemaNeon {
+            anamorphic,
+            flare_tint,
+            flare_thresh,
+            flare_span,
+            star_filter,
+            prism_edge,
+            silver_enr,
+            mood,
+            mood_mix,
+            neon_glow,
+            skin_guard,
+            black_mono,
+        } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Presets:").size(10.5).color(Color32::from_rgb(165, 180, 195)));
+                if ui.small_button("Neo-Tokyo 1984").clicked() {
+                    *anamorphic = 0.55;
+                    *flare_tint = KinemaFlareTint::CobaltBlue;
+                    *flare_thresh = 0.70;
+                    *flare_span = 1.10;
+                    *star_filter = 0.18;
+                    *prism_edge = 0.28;
+                    *silver_enr = 0.30;
+                    *mood = KinemaNeonMood::Tungsten800T;
+                    *mood_mix = 0.55;
+                    *neon_glow = 0.40;
+                    *skin_guard = 0.75;
+                    *black_mono = 0.45;
+                    changed = true;
+                }
+                if ui.small_button("Chrome 1991").clicked() {
+                    *anamorphic = 0.45;
+                    *flare_tint = KinemaFlareTint::Cyan;
+                    *flare_thresh = 0.74;
+                    *flare_span = 1.05;
+                    *star_filter = 0.10;
+                    *prism_edge = 0.18;
+                    *silver_enr = 0.65;
+                    *mood = KinemaNeonMood::ColdSteel;
+                    *mood_mix = 0.50;
+                    *neon_glow = 0.20;
+                    *skin_guard = 0.80;
+                    *black_mono = 0.60;
+                    changed = true;
+                }
+                if ui.small_button("Phosphor 1999").clicked() {
+                    *anamorphic = 0.30;
+                    *flare_tint = KinemaFlareTint::Cyan;
+                    *flare_thresh = 0.76;
+                    *flare_span = 0.90;
+                    *star_filter = 0.08;
+                    *prism_edge = 0.22;
+                    *silver_enr = 0.45;
+                    *mood = KinemaNeonMood::Phosphor1999;
+                    *mood_mix = 0.60;
+                    *neon_glow = 0.28;
+                    *skin_guard = 0.75;
+                    *black_mono = 0.50;
+                    changed = true;
+                }
+                if ui.small_button("Midnight Neon").clicked() {
+                    *anamorphic = 0.60;
+                    *flare_tint = KinemaFlareTint::ElectricMagenta;
+                    *flare_thresh = 0.68;
+                    *flare_span = 1.20;
+                    *star_filter = 0.25;
+                    *prism_edge = 0.32;
+                    *silver_enr = 0.22;
+                    *mood = KinemaNeonMood::MidnightNeon;
+                    *mood_mix = 0.58;
+                    *neon_glow = 0.55;
+                    *skin_guard = 0.78;
+                    *black_mono = 0.55;
+                    changed = true;
+                }
+                if ui.small_button("Pure Flares Only").clicked() {
+                    *anamorphic = 0.65;
+                    *flare_tint = KinemaFlareTint::Natural;
+                    *flare_thresh = 0.76;
+                    *flare_span = 1.05;
+                    *star_filter = 0.22;
+                    *prism_edge = 0.0;
+                    *silver_enr = 0.0;
+                    *mood = KinemaNeonMood::Off;
+                    *mood_mix = 0.0;
+                    *neon_glow = 0.25;
+                    *skin_guard = 0.80;
+                    *black_mono = 0.0;
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("kroma_kinema_neon_scroll").max_height(310.0).show(ui, |ui| {
+                ui.label(egui::RichText::new("80s/90s Cinema Optics").size(10.5).strong().color(Color32::from_rgb(130, 210, 250)));
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Anamorphic Flare", egui::Slider::new(anamorphic, 0.0..=1.5), Some(inner_w - 14.0)).changed();
+                ui.horizontal(|ui| {
+                    ui.label("Flare Tint:");
+                    egui::ComboBox::from_id_salt("kroma_kinema_flare_tint")
+                        .selected_text(flare_tint.label())
+                        .width((inner_w - 92.0).max(140.0))
+                        .show_ui(ui, |ui| {
+                            for t in KinemaFlareTint::ALL {
+                                if ui.selectable_value(flare_tint, t, t.label()).changed() {
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Flare Threshold", egui::Slider::new(flare_thresh, 0.25..=0.96), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Flare Reach", egui::Slider::new(flare_span, 0.25..=2.0), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "4-Pt Star Filter", egui::Slider::new(star_filter, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Prism Edge CA", egui::Slider::new(prism_edge, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                ui.separator();
+                ui.label(egui::RichText::new("Photochemical Lab & Neon").size(10.5).strong().color(Color32::from_rgb(130, 210, 250)));
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Silver ENR", egui::Slider::new(silver_enr, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                ui.horizontal(|ui| {
+                    ui.label("Lab Mood:");
+                    egui::ComboBox::from_id_salt("kroma_kinema_neon_mood")
+                        .selected_text(mood.label())
+                        .width((inner_w - 92.0).max(140.0))
+                        .show_ui(ui, |ui| {
+                            for m in KinemaNeonMood::ALL {
+                                if ui.selectable_value(mood, m, m.label()).changed() {
+                                    changed = true;
+                                }
+                            }
+                        });
+                });
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Mood Intensity", egui::Slider::new(mood_mix, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Emissive Neon Glow", egui::Slider::new(neon_glow, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Skin Protection", egui::Slider::new(skin_guard, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+                changed |= crate::ui_widgets::full_slider_bounded(ui, "Black Mono", egui::Slider::new(black_mono, 0.0..=1.0), Some(inner_w - 14.0)).changed();
+            });
+        }
+        AdjustmentSpec::KinemaSkinPerfector {
+            tone_correct,
+            warmth_rosy,
+            richness,
+            uniformity,
+            luma_lift,
+        } => {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Presets:").size(10.5).color(Color32::from_rgb(165, 180, 195)));
+                if ui.small_button("Natural I-Line").clicked() {
+                    *tone_correct = 0.45;
+                    *warmth_rosy = 0.0;
+                    *richness = 0.08;
+                    *uniformity = 0.25;
+                    *luma_lift = 0.0;
+                    changed = true;
+                }
+                if ui.small_button("Warm Bronze").clicked() {
+                    *tone_correct = 0.50;
+                    *warmth_rosy = -0.35;
+                    *richness = 0.22;
+                    *uniformity = 0.30;
+                    *luma_lift = 0.05;
+                    changed = true;
+                }
+                if ui.small_button("Rosy Portrait").clicked() {
+                    *tone_correct = 0.55;
+                    *warmth_rosy = 0.30;
+                    *richness = 0.12;
+                    *uniformity = 0.35;
+                    *luma_lift = 0.08;
+                    changed = true;
+                }
+                if ui.small_button("Even & Luminous").clicked() {
+                    *tone_correct = 0.65;
+                    *warmth_rosy = 0.08;
+                    *richness = 0.05;
+                    *uniformity = 0.55;
+                    *luma_lift = 0.15;
+                    changed = true;
+                }
+            });
+            ui.add_space(4.0);
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "I-Line Tone Correct", egui::Slider::new(tone_correct, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Bronze ↔ Rosy", egui::Slider::new(warmth_rosy, -1.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Skin Richness", egui::Slider::new(richness, -1.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Blotch Uniformity", egui::Slider::new(uniformity, 0.0..=1.0), Some(inner_w)).changed();
+            changed |= crate::ui_widgets::full_slider_bounded(ui, "Face Light Lift", egui::Slider::new(luma_lift, -0.5..=0.5), Some(inner_w)).changed();
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new("Universal Fitzpatrick I–VI Oklab Skin Perfector: pulls yellow/green/magenta casts onto the ideal portrait I-Line while leaving backdrops & clothing untouched.")
                     .size(10.0)
                     .color(Color32::from_rgb(155, 180, 200)),
             );

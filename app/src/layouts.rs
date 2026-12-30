@@ -19,12 +19,51 @@ pub struct SavedWorkspaceLayout {
     pub dock_state: DockState<KromaTab>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StudioTabsMode {
+    /// Blender-style vertical icon bar on the left edge of the Studio panel (single clean header on top — zero duplicate tabs!).
+    SideRail,
+    /// Top tab bar with a couple of full-size tabs and the remaining studio tabs collapsed into crisp vector icons!
+    TopCompact,
+}
+
+impl Default for StudioTabsMode {
+    fn default() -> Self {
+        Self::SideRail
+    }
+}
+
+fn default_ui_scale() -> f32 {
+    1.0
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct WorkspaceStore {
+    #[serde(default)]
     pub active_name: String,
+    #[serde(default)]
     pub last_show_tool_rail: Option<bool>,
+    #[serde(default)]
     pub last_dock_state: Option<DockState<KromaTab>>,
+    #[serde(default)]
     pub layouts: Vec<SavedWorkspaceLayout>,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+    #[serde(default)]
+    pub studio_tabs_mode: StudioTabsMode,
+}
+
+impl Default for WorkspaceStore {
+    fn default() -> Self {
+        Self {
+            active_name: String::new(),
+            last_show_tool_rail: None,
+            last_dock_state: None,
+            layouts: Vec::new(),
+            ui_scale: 1.0,
+            studio_tabs_mode: StudioTabsMode::SideRail,
+        }
+    }
 }
 
 fn workspaces_path() -> PathBuf {
@@ -104,8 +143,16 @@ impl WorkspaceStore {
         }
     }
 
-    pub fn save_last_session(&mut self, dock_state: &DockState<KromaTab>, show_tool_rail: bool) {
+    pub fn save_last_session(
+        &mut self,
+        dock_state: &DockState<KromaTab>,
+        show_tool_rail: bool,
+        studio_tabs_mode: StudioTabsMode,
+        ui_scale: f32,
+    ) {
         self.last_show_tool_rail = Some(show_tool_rail);
+        self.studio_tabs_mode = studio_tabs_mode;
+        self.ui_scale = ui_scale.clamp(0.80, 1.60);
         self.last_dock_state = Some(normalize_layout_for_save(dock_state));
         let _ = self.save_to_disk();
     }

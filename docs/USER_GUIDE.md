@@ -18,7 +18,8 @@ Welcome to **Kroma Studio**! This guide covers every tool, filter layer, studio 
 11. [Color Management, Display ICC & Technical Scopes](#11-color-management-display-icc--technical-scopes)
 12. [Saving (.kra), Exporting, EXIF & Linked File Layers](#12-saving-kra-exporting-exif--linked-file-layers)
 13. [G'MIC-Qt & OpenFX 1.4 Plugins](#13-gmic-qt--openfx-14-plugins)
-14. [Default Keyboard Shortcuts Reference](#14-default-keyboard-shortcuts-reference)
+14. [Python Scripting, Style Recipes & AI Agentic Workflow (MCP)](#14-python-scripting-style-recipes--ai-agentic-workflow-mcp)
+15. [Default Keyboard Shortcuts Reference](#15-default-keyboard-shortcuts-reference)
 
 ---
 
@@ -26,10 +27,11 @@ Welcome to **Kroma Studio**! This guide covers every tool, filter layer, studio 
 
 - **Opening Photos**: Drag and drop one or more images (JPEG, PNG, TIFF 8/16-bit, WebP, `.kra`, `.ora`) straight onto Kroma, use **`File → Open…`** (`Ctrl+O`), or pass file paths on the command line (`./Run-Kroma.sh photo.jpg`).
 - **Multi-Document Tabs & Side-by-Side Color Matching**: Open multiple photos at once as tabs. Press **`Ctrl+Alt+V`** (or **`View → Split Canvas Side-by-Side`**) to view two images simultaneously—ideal for matching skin tones or color grading across a series.
-- **Blender-Style Flexible Docking**:
+- **Blender-Style Flexible Docking & Switchable Studio Tabs**:
+  - Launches **Maximized** by default (`F11` toggles borderless fullscreen) with an adjustable, saved **UI Scale (`80% – 160%`)** under **`Settings → 🔍 UI Scale`**.
+  - Switch between two Studio Tab layouts with one click (**`Settings → Dockers`** or the quick-switch icon in the panel): **Side Icon Bar** (Blender-style vertical icon gutter on the left edge, zero duplicate top tabs) or **Top Bar (Full Tabs + Compact Icons)**.
   - Drag any docker tab (*Layers*, *Adv. Color*, *Specific Color*, *Scopes*, *Brush Presets*, *Studio Actions*, *AI*, *OpenFX*) to split left/right/top/bottom, stack tabs together, or detach into a floating window.
   - Save and switch between your own workspace layouts under **`Settings → Workspaces / Layouts`**.
-  - Toggle individual dockers anytime via **`Settings → Dockers`**.
   - Press **`Tab`** to hide/show the slim left icon tool rail for distraction-free viewing.
 
 ---
@@ -129,7 +131,10 @@ Click **`+Filter`** at the bottom of the Layers docker (or right-click any layer
 | **8-Hue Perceptual Color Mixer** | Independently tweak Hue, Saturation, and Luminance across 8 bands (*Red, Orange/Skin, Yellow, Green, Cyan, Blue, Purple, Magenta*) with neutral-backdrop protection. |
 | **ColorChecker Calibration (24-Patch)** | Calibrates camera + studio lighting accuracy from a 24-patch chart and saves reusable Shoot Profiles (see [Section 9](#9-studio-color-calibration-white-balance--24-patch-colorchecker)). |
 | **White Balance & Tint** | Linear-light Bradford Temperature & Tint with 1-click Neutral Gray Eyedropper (see [Section 9](#9-studio-color-calibration-white-balance--24-patch-colorchecker)). |
-| **Tone Curves (User Nodes)** | Master, true **Luminosity** (preserves skin hue/saturation), Red, Green, and Blue curves over a live histogram. Double-click to add nodes; drag to sculpt; right-click a node to delete. |
+| **Kinema Color Punch** | Oklab perceptual vibrance, subtractive density, Wetness, Grit, Moody↔Sweet contrast, and Fitzpatrick skin-tone protection (`+Filter → 🎞 Kinema Optics & Color`). |
+| **Kinema Neon & Anamorphic** | Horizontal 3-cascade Panavision/Kowa anamorphic lens flares, 4-point star filter, corner prism CA, Silver ENR, and dual-illuminant film moods (`+Filter → 🎞 Kinema Optics & Color`). |
+| **Kinema Skin Perfector** | Universal Fitzpatrick I–VI Oklab I-Line skin tone alignment, Golden Bronze↔Rosy Peach balance, blotch uniformity, and natural face light lift (`+Filter → 🎞 Kinema Optics & Color`). |
+| **Tone Curves (User Nodes)** | Master, true **Luminosity** (preserves skin hue/saturation), Red, Green, and Blue curves over a live histogram. **Single-click & drag** anywhere on the curve to add and shape a node in one stroke; right-click or press `Delete`/`Backspace` to remove an interior node. |
 | **Exposure / Contrast** | EV exposure, contrast, highlight recovery, and shadow lift. |
 | **Levels** | Input black/white, midtone gamma, and output range clamping. |
 | **Hue / Saturation** | Global hue rotation, saturation, and lightness. |
@@ -198,11 +203,28 @@ Open the **Studio Actions** docker for specialized photography operations with l
 ## 13. G'MIC-Qt & OpenFX 1.4 Plugins
 
 - **G'MIC-Qt (`Filters → G'MIC-Qt…`)**: Launches your installed `gmic_qt` suite on the active layer/composite and automatically imports multi-layer outputs back into Kroma with their designated blend modes intact.
-- **OpenFX 1.4 (`OpenFX` Docker)**: Automatically discovers any standard OpenFX plugins installed on your system (`/usr/OFX/Plugins`, `~/.OFX/Plugins`), generates native sliders, and renders them into your layer stack. (If no OFX plugins are installed, Kroma stays clean and uncluttered.)
+- **OpenFX 1.4 (`OpenFX` Docker)**: Automatically discovers any standard OpenFX plugins installed on your system (`/usr/OFX/Plugins`, `~/.OFX/Plugins`), generates native sliders, and renders them into your layer stack. Video-only temporal plugins (stabilizers, retimers, etc.) are hidden by default and can be toggled with the **`Video-only`** checkbox. (If no OFX plugins are installed, Kroma stays clean and uncluttered.)
 
 ---
 
-## 14. Default Keyboard Shortcuts Reference
+## 14. Python Scripting, Style Recipes & AI Agentic Workflow (MCP)
+
+Kroma Studio includes a zero-dependency, loopback-only (`127.0.0.1`) automation bridge and standard **Model Context Protocol (MCP 2024-11-05)** server so power users, Python scripts, and AI agents can automate edits—with **0% idle CPU** and **100% `Ctrl+Z` undoability**.
+
+- **Style Recipes (`Scripts → 🎨 Style Recipes`)**:
+  - Save your visible Adjustment & Fill layer stack (plus live Scope telemetry) as a reusable JSON recipe in `~/.config/kroma/recipes/`.
+  - Replay any saved recipe onto another photo in one click—or let an AI agent inspect and adapt your recipes to match a new shoot.
+- **Unrestricted Python Scripting (`Scripts` Menu)**:
+  - Click **`Scripts → 📦 Install Python SDK (kroma.py) & Starter Scripts`** to install the zero-dependency `kroma.py` client and 3 ready-to-run starter scripts in `~/.config/kroma/scripts/`.
+  - Every `.py` file in that folder appears directly in the **`Scripts`** menu for 1-click execution.
+  - Supports lossless **`read_layer_png`** / **`write_layer_png`** raw pixel and transparency mask roundtrips, so scripts can freely use **NumPy, OpenCV, Pillow, SciPy, or PyTorch** on live Kroma layers!
+- **AI Agent Integration (`kroma --mcp`)**:
+  - Open **`Settings → 🤖 Automation, Python & MCP Bridge…`** to start/stop the local bridge and copy the ready-to-paste **MCP Config JSON** or **HTTP MCP URL (`http://127.0.0.1:17420/mcp`)** for **LM Studio**, **Ollama**, **Antigravity**, or **Claude**.
+  - Running `kroma --mcp` proxies seamlessly into your open Kroma GUI when the bridge is active, or runs 100% headlessly for batch pipelines—returning standard MCP `image` previews plus live Scopes metrics so vision models can see and refine every step.
+
+---
+
+## 15. Default Keyboard Shortcuts Reference
 
 Every shortcut can be searched, customized, or reset under **`Settings → Keyboard Shortcuts…`**.
 
@@ -240,6 +262,7 @@ Every shortcut can be searched, customized, or reset under **`Settings → Keybo
 | `1` / `2` | Zoom 100% / Fit Image to Canvas |
 | `Ctrl++` / `Ctrl+-` | Zoom In / Zoom Out |
 | `Tab` | Toggle Left Tool Rail |
+| `F11` | Toggle Borderless Fullscreen |
 | `Ctrl+Y` / `Ctrl+Shift+Y` | Toggle CMYK Soft Proof / Gamut Warning |
 
 ### Tools & Brushes

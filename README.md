@@ -65,7 +65,8 @@ Built in pure Rust with a modular **11-crate architecture**, Kroma is a working 
 - **8-Hue Perceptual Color Mixer**: Target Red, Orange/Skin, Yellow, Green, Cyan, Blue, Purple, and Magenta independently in Oklab space with automatic neutral-backdrop protection.
 - **White Balance & Tint**: Linear-light CIE Bradford chromatic adaptation with **1-click Neutral Gray/White Card Eyedropper** (samples cleanly below the filter layer) and photographic presets.
 - **24-Patch ColorChecker Calibration**: Interactive 4-corner perspective grid for **X-Rite / Calibrite Classic 24** and **SpyderCheckr 24**—solves a linear-light 3×3 Color Correction Matrix in `< 1 ms`, reports **CIE L\*a\*b\* ΔE Before → After**, and saves reusable **Shoot Profiles** you can apply to an entire photo session in one click.
-- **Classic Studio Filter & Fill Layers**: User-node **Tone Curves** (Master, true **Luminosity**, R, G, B with live histogram backdrop), **Exposure / Contrast**, **Levels**, **Hue / Saturation**, skin-safe **Vibrance**, **Color Balance**, **Black & White**, Krita-style **Dodge & Burn** (Shadows / Midtones / Highlights), **Gaussian Blur**, **Optical Lens Blur (Bokeh)**, **Solid & Gradient Fill Layers**, and **Non-Destructive Liquify Warp**.
+- **Kinema Optics & Color Filter Layers**: Native pure-Rust non-destructive **Kinema Color Punch** (Oklab vibrance, subtractive density, Wetness, Grit, Moody↔Sweet, Fitzpatrick skin guard), **Kinema Neon & Anamorphic** (horizontal 3-cascade Panavision/Kowa lens flares, 4-pt star filter, corner prism CA, Silver ENR, dual-illuminant moods), and **Kinema Skin Perfector** (universal Fitzpatrick I–VI Oklab I-Line alignment & blotch uniformity).
+- **Classic Studio Filter & Fill Layers**: Single-click & drag **Tone Curves** (Master, true **Luminosity**, R, G, B with live histogram backdrop), **Exposure / Contrast**, **Levels**, **Hue / Saturation**, skin-safe **Vibrance**, **Color Balance**, **Black & White**, Krita-style **Dodge & Burn** (Shadows / Midtones / Highlights), **Gaussian Blur**, **Optical Lens Blur (Bokeh)**, **Solid & Gradient Fill Layers**, and **Non-Destructive Liquify Warp**.
 
 ### Portrait & Studio Retouching
 - **Studio Backdrop Cleaner**: Smoothly levels uneven studio paper/cloth backdrops, cleans scuffs and specks, and preserves natural subject shadows.
@@ -82,7 +83,9 @@ Built in pure Rust with a modular **11-crate architecture**, Kroma is a working 
 - **Multi-Document Tabs & Side-by-Side Split Canvas**: Compare or color-match multiple photos live in one window.
 - **Krita `.kra`, OpenRaster `.ora`, EXIF & Linked File Layers**: Non-destructive `.kra` saving/loading, JPEG/PNG/TIFF/WebP export with quality sliders and preserved EXIF metadata, plus live-reloading linked `.svg`/`.kra`/image layers.
 - **Universal Drawing Tablet Support**: Native Linux XInput2 bridge for **Wacom, Huion, XP-Pen**, and other pressure-sensitive tablets.
-- **Extensible**: Integrates with **G'MIC-Qt**, **OpenFX 1.4** plugins, and optional local **ONNX AI** models (subject masks, backdrop segmentation, click-to-select, object removal) from any folder you choose.
+- **Workspace Ergonomics**: Starts **Maximized** (`F11` toggles borderless fullscreen), persisted **UI Scale (`80% – 160%`)**, and dual switchable Studio Tab styles (**Blender-style Left Vertical Icon Bar** or **Top Compact Icon Tabs**).
+- **Unrestricted Python Scripting, Style Recipes & AI Agentic Workflow (MCP)**: Built-in zero-dependency loopback JSON-RPC + **MCP (Model Context Protocol 2024-11-05)** server (`kroma --mcp` for live GUI or headless mode), **Style Recipes** to save & replay your grading stacks, and the `Scripts` menu with a 1-click `kroma.py` SDK + raw PNG layer/mask roundtrips for NumPy, OpenCV, Pillow, or PyTorch — ready for both online AI (Gemini/Antigravity, Claude) and local vision models (LM Studio, Ollama).
+- **Extensible**: Integrates with **G'MIC-Qt**, **OpenFX 1.4** plugins (auto-filtering video-only temporal effects by default), and optional local **ONNX AI** models (subject masks, backdrop segmentation, click-to-select, object removal) from any folder you choose.
 
 ---
 

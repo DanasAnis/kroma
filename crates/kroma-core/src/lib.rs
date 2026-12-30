@@ -7,7 +7,9 @@ pub mod exif;
 pub mod history;
 pub mod icc;
 pub mod image;
+pub mod kinema_fx;
 pub mod module;
+pub mod recipes;
 
 pub use adjustments::{
     apply_adjustment_rgb, apply_spatial_filter_rgba, apply_white_balance_matrix, bake_curve_lut,
@@ -15,6 +17,12 @@ pub use adjustments::{
     sample_curve_lut, solve_white_balance_from_rgb, white_balance_bradford_matrix,
     white_balance_kelvin, AdjustmentSpec, BokehShape, DodgeBurnRange, FileLayerSpec, FillSpec,
     GradientKind, LayerKind, SelectionOp,
+};
+pub use kinema_fx::{KinemaFlareTint, KinemaNeonMood};
+pub use recipes::{
+    apply_style_recipe, compute_scopes_metrics, delete_style_recipe, extract_style_recipe,
+    list_style_recipes, load_style_recipe_by_name, recipes_dir, save_style_recipe,
+    RecipeLayerStep, ScopesMetrics, StyleRecipe,
 };
 pub use color::{
     cmyk_to_soft_proof_srgb, convert_gamut_rgb, is_out_of_cmyk_gamut, linear_srgb_to_oklab,
@@ -411,5 +419,52 @@ mod tests {
             (fixed[0] - fixed[1]).abs() < 0.015 && (fixed[1] - fixed[2]).abs() < 0.015,
             "Neutral eyedropper must neutralize cast to gray, got {fixed:?}"
         );
+    }
+
+    #[test]
+    fn kinema_native_adjustment_layers_render_and_serialize_cleanly() {
+        // Synthetic portrait scene with warm skin patch + bright specular highlight + dark shadow
+        let mut img = RgbaImage::new_solid(64, 64, [40, 48, 62, 255]);
+        for y in 16..48 {
+            for x in 16..48 {
+                let p = (y * 64 + x) * 4;
+                img.data[p] = 205;
+                img.data[p + 1] = 158;
+                img.data[p + 2] = 116;
+                img.data[p + 3] = 255;
+            }
+        }
+        // Bright specular lamp in upper-right corner for Kinema Neon anamorphic flare pickup
+        for y in 6..12 {
+            for x in 50..56 {
+                let p = (y * 64 + x) * 4;
+                img.data[p] = 255;
+                img.data[p + 1] = 250;
+                img.data[p + 2] = 240;
+                img.data[p + 3] = 255;
+            }
+        }
+
+        let mut doc = Document::from_image("Kinema Test", img);
+        doc.add_adjustment_layer("Kinema Color Punch", AdjustmentSpec::default_kinema_color_punch());
+        doc.add_adjustment_layer("Kinema Skin Perfector", AdjustmentSpec::default_kinema_skin_perfector());
+        doc.add_adjustment_layer("Kinema Neon", AdjustmentSpec::default_kinema_neon());
+
+        let comp = doc.composite();
+        assert_eq!(comp.width, 64);
+        assert_eq!(comp.height, 64);
+        assert_eq!(comp.data.len(), 64 * 64 * 4);
+        // Verify Anamorphic Cobalt flare brightened horizontal neighbors of the specular lamp (y=9, x=36)
+        let flare_px = &comp.data[(9 * 64 + 36) * 4..(9 * 64 + 36) * 4 + 4];
+        assert!(flare_px[2] > 62, "Expected Cobalt anamorphic flare streak to lift blue channel, got {flare_px:?}");
+
+        // Verify serde JSON roundtrip (used by .kra sidecar persistence!)
+        for layer in &doc.layers {
+            if let LayerKind::Adjustment(ref spec) = layer.kind {
+                let json = serde_json::to_string(spec).expect("serialize Kinema AdjustmentSpec");
+                let back: AdjustmentSpec = serde_json::from_str(&json).expect("deserialize Kinema AdjustmentSpec");
+                assert_eq!(*spec, back);
+            }
+        }
     }
 }

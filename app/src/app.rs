@@ -11,22 +11,29 @@ use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Vec2, ViewportCommand};
 use egui_dock::tab_viewer::OnCloseResponse;
 use egui_dock::{DockArea, DockState, NodeIndex, Style, TabViewer};
 use kroma_core::{
-    detect_os_monitor_icc, load_display_icc_config, save_display_icc_config, BrushParams,
-    CanvasAnchor, CanvasFill, ColorDepth, ColorGamut, DisplayIccConfig, Document, GammaSpace,
-    History, ImageMetadata, LayerMask, ModuleRegistry, MonitorIccProfile, ParamKind, ParamValues,
-    ResizeFilter, RgbaImage, ToolKind, ToolSection,
+    apply_style_recipe, compute_scopes_metrics, delete_style_recipe, detect_os_monitor_icc,
+    extract_style_recipe, list_style_recipes, load_display_icc_config, load_style_recipe_by_name,
+    save_display_icc_config, save_style_recipe, BrushParams, CanvasAnchor, CanvasFill, ColorDepth,
+    ColorGamut, DisplayIccConfig, Document, GammaSpace, History, ImageMetadata, LayerMask,
+    ModuleRegistry, MonitorIccProfile, ParamKind, ParamValues, ResizeFilter, RgbaImage, ToolKind,
+    ToolSection,
 };
 
+use crate::automation::{
+    execute_document_command, install_python_sdk_and_starters, list_user_scripts,
+    load_automation_config, save_automation_config, scripts_dir, AutomationBridge,
+    AutomationConfig,
+};
 use crate::brush_ui::{BrushEngineUi, BrushUiAction};
 use crate::canvas::{CanvasAction, CanvasState};
 use crate::canvas_tools::{CropAspect, CropGuide, SelectSubTool};
 use crate::color_selectors::ColorSelectorState;
-use crate::icons::draw_tool_icon;
+use crate::icons::{draw_studio_tab_icon, draw_tool_icon};
 use crate::layers_panel::{
     add_linked_file_layer_dialog, show_krita_layers_docker, show_layer_properties_popup,
     LayerThumbCache,
 };
-use crate::layouts::{grading_ofx_layout, minimal_retouch_layout, WorkspaceStore};
+use crate::layouts::{grading_ofx_layout, minimal_retouch_layout, StudioTabsMode, WorkspaceStore};
 use crate::ofx_ui::{OfxRenderOutcome, OfxUiAction, OfxUiState};
 use crate::recent_gallery::{GalleryAction, RecentGalleryState};
 use crate::scopes::ScopesState;
@@ -38,6 +45,8 @@ use crate::wheel::WheelState;
 pub enum KromaTab {
     Canvas,
     Document(u64),
+    /// Unified single-header Studio container for Blender-style Left Vertical Icon Bar mode (zero duplicate top tabs!).
+    StudioHub,
     ToolOptions,
     BrushPresets,
     AdvColor,
@@ -50,10 +59,48 @@ pub enum KromaTab {
 }
 
 impl KromaTab {
+    pub const STUDIO_GROUP: [KromaTab; 6] = [
+        KromaTab::AdvColor,
+        KromaTab::SpecificColor,
+        KromaTab::Scopes,
+        KromaTab::OfxStudio,
+        KromaTab::Filters,
+        KromaTab::AiStudio,
+    ];
+
+    pub fn is_studio_member(self) -> bool {
+        Self::STUDIO_GROUP.contains(&self)
+    }
+
+    pub fn studio_icon_key(self) -> Option<&'static str> {
+        match self {
+            Self::AdvColor => Some("adv_color"),
+            Self::SpecificColor => Some("specific_color"),
+            Self::Scopes => Some("scopes"),
+            Self::OfxStudio => Some("ofx"),
+            Self::Filters => Some("actions"),
+            Self::AiStudio => Some("ai"),
+            _ => None,
+        }
+    }
+
+    pub fn studio_tooltip(self) -> &'static str {
+        match self {
+            Self::AdvColor => "Advanced Color Selector",
+            Self::SpecificColor => "Specific Color Selector",
+            Self::Scopes => "Live Video/Photo Scopes",
+            Self::OfxStudio => "OpenFX 1.4 Studio Plug-ins",
+            Self::Filters => "Studio Actions (Wavelet / Backdrop)",
+            Self::AiStudio => "AI Studio (Subject / Backdrop / Magic Erase)",
+            _ => self.title(),
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::Canvas => "Start Gallery",
             Self::Document(_) => "Image",
+            Self::StudioHub => "Studio",
             Self::ToolOptions => "Tool Options",
             Self::BrushPresets => "Brush Presets",
             Self::AdvColor => "Adv. Color",
@@ -448,6 +495,11 @@ enum ActiveDialog {
     SaveWorkspace {
         name: String,
     },
+    SaveStyleRecipe {
+        name: String,
+        description: String,
+    },
+    AutomationBridge,
     DisplayColorManagement,
     ErrorLog {
         contents: String,
@@ -478,6 +530,17 @@ pub struct KromaApp {
     doc_dirty: bool,
     allow_close: bool,
     show_tool_rail: bool,
+    /// User-selectable Studio Tabs placement: Blender-style Side Icon Bar OR Top Bar with Compact Icons!
+    studio_tabs_mode: StudioTabsMode,
+    /// Active panel shown inside `KromaTab::StudioHub` (used in Side Icon Bar mode — zero duplicate top tabs!).
+    active_studio_tab: KromaTab,
+    /// Persisted UI scale factor (`0.80..=1.60`, default `1.0`) for comfortable HiDPI & drawing-tablet ergonomics!
+    ui_scale: f32,
+    ui_scale_draft: f32,
+    ui_scale_applied: f32,
+    is_fullscreen: bool,
+    /// Two-frame X11/XWayland-safe startup maximize trigger (0 -> request frame, 1 -> send Maximized(true), 2 -> done).
+    startup_maximize_step: u8,
     /// Floating Tool Settings Pop-up (opened by clicking the active tool button on the top toolbar!).
     tool_options_popup_open: bool,
     /// Floating Modules & Plug-ins Manager Window (always accessible via `Settings -> Modules & Plug-ins…`!).
@@ -517,6 +580,14 @@ pub struct KromaApp {
     snap_to_guides: bool,
     /// Optional Performance Mode (OFF by default): uses a lightweight 1200px proxy while dragging Filter/Curves sliders.
     fast_scrub_preview: bool,
+    /// Local Automation, Unrestricted Python Scripting & AI Agentic MCP Bridge (`127.0.0.1:<port>`).
+    automation_cfg: AutomationConfig,
+    automation_bridge: Option<AutomationBridge>,
+    automation_autostart_done: bool,
+    automation_last_error: Option<String>,
+    script_busy: Option<String>,
+    script_rx: Option<Receiver<(String, Result<String, String>)>>,
+    script_last_log: String,
     last_win_title: String,
     stylus_idle_scheduled: bool,
     was_window_focused: bool,
@@ -602,6 +673,8 @@ impl KromaApp {
 
         let icc_config = load_display_icc_config();
         let os_icc_detected = detect_os_monitor_icc().map(Arc::new);
+        let startup_tabs_mode = workspaces.studio_tabs_mode;
+        let startup_ui_scale = workspaces.ui_scale.clamp(0.80, 1.60);
         let mut app = Self {
             active_doc_id: None,
             background_docs: Vec::new(),
@@ -611,6 +684,13 @@ impl KromaApp {
             doc_dirty: false,
             allow_close: false,
             show_tool_rail: startup_rail,
+            studio_tabs_mode: startup_tabs_mode,
+            active_studio_tab: KromaTab::AdvColor,
+            ui_scale: startup_ui_scale,
+            ui_scale_draft: startup_ui_scale,
+            ui_scale_applied: 0.0,
+            is_fullscreen: false,
+            startup_maximize_step: 0,
             tool_options_popup_open: false,
             modules_window_open: false,
             recent_files: load_recent_files(),
@@ -646,6 +726,13 @@ impl KromaApp {
             lock_guides: false,
             snap_to_guides: true,
             fast_scrub_preview: false,
+            automation_cfg: load_automation_config(),
+            automation_bridge: None,
+            automation_autostart_done: false,
+            automation_last_error: None,
+            script_busy: None,
+            script_rx: None,
+            script_last_log: String::new(),
             last_win_title: String::new(),
             stylus_idle_scheduled: false,
             was_window_focused: true,
@@ -653,6 +740,7 @@ impl KromaApp {
             theme_applied: false,
         };
         app.reload_monitor_icc();
+        app.sync_dock_for_studio_tabs_mode();
         for arg in std::env::args().skip(1) {
             if !arg.starts_with('-') {
                 let p = PathBuf::from(&arg);
@@ -911,9 +999,15 @@ impl KromaApp {
             }
         }
         self.dock_state = layout;
+        self.sync_dock_for_studio_tabs_mode();
         self.show_tool_rail = rail;
         self.workspaces.active_name = name.to_string();
-        self.workspaces.save_last_session(&self.dock_state, self.show_tool_rail);
+        self.workspaces.save_last_session(
+            &self.dock_state,
+            self.show_tool_rail,
+            self.studio_tabs_mode,
+            self.ui_scale,
+        );
     }
 
     fn open_file_dialog(&mut self) {
@@ -1497,11 +1591,101 @@ impl KromaApp {
         }
     }
 
+    /// Converts the studio dock cleanly between `StudioTabsMode::SideRail` (1 single `StudioHub` header
+    /// + Blender left vertical icon bar — zero duplicate top tabs!) and `StudioTabsMode::TopCompact`
+    /// (individual draggable top tabs with 2 full-size labels + crisp vector icons for the rest!).
+    fn sync_dock_for_studio_tabs_mode(&mut self) {
+        match self.studio_tabs_mode {
+            StudioTabsMode::SideRail => {
+                // Remember whichever studio tab is currently active
+                for &st in &KromaTab::STUDIO_GROUP {
+                    if let Some(loc) = self.dock_state.find_tab(&st) {
+                        if let Some(leaf) = self.dock_state[loc.surface][loc.node].get_leaf() {
+                            if leaf.tabs().get(leaf.active.0) == Some(&st) {
+                                self.active_studio_tab = st;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if self.dock_state.find_tab(&KromaTab::StudioHub).is_none() {
+                    if let Some(loc) = KromaTab::STUDIO_GROUP
+                        .iter()
+                        .find_map(|t| self.dock_state.find_tab(t))
+                    {
+                        if let Some(leaf) = self.dock_state[loc.surface][loc.node].get_leaf_mut() {
+                            if let Some(slot) = leaf.tabs_mut().iter_mut().find(|t| t.is_studio_member()) {
+                                *slot = KromaTab::StudioHub;
+                            }
+                        }
+                    }
+                }
+                // Remove duplicate sibling studio tabs from the top bar so ONLY the single StudioHub tab sits on top!
+                self.dock_state.retain_tabs(|t| !t.is_studio_member());
+                if let Some(loc) = self.dock_state.find_tab(&KromaTab::StudioHub) {
+                    let _ = self.dock_state.set_active_tab(loc);
+                }
+            }
+            StudioTabsMode::TopCompact => {
+                if let Some(loc) = self.dock_state.find_tab(&KromaTab::StudioHub) {
+                    if let Some(leaf) = self.dock_state[loc.surface][loc.node].get_leaf_mut() {
+                        if let Some(slot) = leaf.tabs_mut().iter_mut().find(|t| **t == KromaTab::StudioHub) {
+                            *slot = KromaTab::STUDIO_GROUP[0];
+                        }
+                        for &st in &KromaTab::STUDIO_GROUP[1..] {
+                            if !leaf.tabs().contains(&st) {
+                                leaf.append_tab(st);
+                            }
+                        }
+                    }
+                }
+                if let Some(loc) = self.dock_state.find_tab(&self.active_studio_tab) {
+                    let _ = self.dock_state.set_active_tab(loc);
+                }
+            }
+        }
+    }
+
+    fn set_studio_tabs_mode(&mut self, mode: StudioTabsMode) {
+        if self.studio_tabs_mode != mode {
+            self.studio_tabs_mode = mode;
+            self.sync_dock_for_studio_tabs_mode();
+            self.workspaces.studio_tabs_mode = mode;
+            let _ = self.workspaces.save_to_disk();
+            self.status = match mode {
+                StudioTabsMode::SideRail => "Studio Tabs: Blender-style Side Icon Bar (zero duplicate top tabs).".into(),
+                StudioTabsMode::TopCompact => "Studio Tabs: Top Bar (full active tabs + compact vector icon tabs).".into(),
+            };
+        }
+    }
+
     fn focus_or_open_tab(&mut self, tab: KromaTab) {
+        if self.studio_tabs_mode == StudioTabsMode::SideRail && tab.is_studio_member() {
+            self.active_studio_tab = tab;
+            if let Some(loc) = self.dock_state.find_tab(&KromaTab::StudioHub) {
+                let _ = self.dock_state.set_active_tab(loc);
+            } else {
+                self.dock_state.push_to_focused_leaf(KromaTab::StudioHub);
+            }
+            return;
+        }
         if let Some(loc) = self.dock_state.find_tab(&tab) {
             let _ = self.dock_state.set_active_tab(loc);
         } else {
-            self.dock_state.push_to_focused_leaf(tab);
+            let sibling_group: &[KromaTab] = match tab {
+                KromaTab::BrushPresets | KromaTab::Layers => &[KromaTab::Layers, KromaTab::BrushPresets],
+                _ => &KromaTab::STUDIO_GROUP,
+            };
+            if let Some(loc) = sibling_group.iter().find_map(|s| self.dock_state.find_tab(s)) {
+                if let Some(leaf) = self.dock_state[loc.surface][loc.node].get_leaf_mut() {
+                    leaf.append_tab(tab);
+                }
+                if let Some(new_loc) = self.dock_state.find_tab(&tab) {
+                    let _ = self.dock_state.set_active_tab(new_loc);
+                }
+            } else {
+                self.dock_state.push_to_focused_leaf(tab);
+            }
         }
     }
 
@@ -1653,6 +1837,197 @@ impl KromaApp {
                 AiJobOutcome::Error(e) => self.status = format!("AI Error: {e}"),
             }
         }
+    }
+
+    fn start_automation_bridge(&mut self, ctx: &egui::Context) -> bool {
+        if self.automation_bridge.is_some() {
+            return true;
+        }
+        let port = self.automation_cfg.port.max(1024);
+        match AutomationBridge::start(port, Some(ctx.clone())) {
+            Ok(bridge) => {
+                let p = bridge.port;
+                self.automation_bridge = Some(bridge);
+                self.automation_last_error = None;
+                self.status = format!(
+                    "Automation & MCP Bridge live on http://127.0.0.1:{p} (Python SDK + AI Agents ready!)"
+                );
+                true
+            }
+            Err(e) => {
+                self.automation_last_error = Some(e.clone());
+                self.status = format!("Automation Bridge failed to start: {e}");
+                false
+            }
+        }
+    }
+
+    fn stop_automation_bridge(&mut self) {
+        if let Some(bridge) = self.automation_bridge.take() {
+            bridge.stop();
+            self.status = "Stopped Automation & MCP Bridge.".into();
+        }
+    }
+
+    fn run_python_script(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if self.script_busy.is_some() {
+            self.status = "Wait for the current Python script to finish.".into();
+            return;
+        }
+        let _ = install_python_sdk_and_starters();
+        if self.automation_bridge.is_none() && !self.start_automation_bridge(ctx) {
+            return;
+        }
+        let port = self
+            .automation_bridge
+            .as_ref()
+            .map(|b| b.port)
+            .unwrap_or(self.automation_cfg.port);
+        let sdir = scripts_dir();
+        let label = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("script.py")
+            .to_string();
+        let (tx, rx) = mpsc::channel();
+        self.script_busy = Some(label.clone());
+        self.script_rx = Some(rx);
+        self.status = format!("Running Python script '{label}'…");
+        let ctx_c = ctx.clone();
+
+        std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new("python3");
+            cmd.arg(&path)
+                .env("KROMA_BRIDGE_PORT", port.to_string())
+                .env("PYTHONPATH", &sdir);
+            let res = match cmd.output() {
+                Ok(out) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if out.status.success() {
+                        Ok(if stdout.is_empty() {
+                            "(Script completed with no output)".into()
+                        } else {
+                            stdout
+                        })
+                    } else {
+                        Err(if stderr.is_empty() {
+                            format!("Exited with status {}", out.status)
+                        } else {
+                            stderr
+                        })
+                    }
+                }
+                Err(e) => Err(format!("Could not launch python3: {e}")),
+            };
+            let _ = tx.send((label, res));
+            ctx_c.request_repaint();
+        });
+    }
+
+    fn poll_script_job(&mut self) {
+        let finished = match &self.script_rx {
+            Some(rx) => rx.try_recv().ok(),
+            None => None,
+        };
+        if let Some((label, res)) = finished {
+            self.script_rx = None;
+            self.script_busy = None;
+            match res {
+                Ok(out) => {
+                    self.script_last_log = format!("[{label}] OK\n{out}");
+                    let first_line = out.lines().next().unwrap_or("Done");
+                    self.status = format!("Script '{label}': {first_line}");
+                }
+                Err(err) => {
+                    self.script_last_log = format!("[{label}] ERROR\n{err}");
+                    log_kroma_error(&format!("python:{label}"), &err);
+                    self.status = format!("Script '{label}' failed — see Automation dialog / log.");
+                }
+            }
+        }
+    }
+
+    fn poll_automation_bridge(&mut self, ctx: &egui::Context) {
+        if !self.automation_autostart_done {
+            self.automation_autostart_done = true;
+            if self.automation_cfg.auto_start {
+                self.start_automation_bridge(ctx);
+            }
+        }
+
+        let mut pending = Vec::new();
+        if let Some(ref bridge) = self.automation_bridge {
+            while let Ok(cmd) = bridge.rx.try_recv() {
+                pending.push(cmd);
+            }
+        }
+        if pending.is_empty() {
+            return;
+        }
+
+        for cmd in pending {
+            let had_doc = self.doc.is_some();
+            if cmd.method == "open_image" {
+                let res = match cmd.params.get("path").and_then(|v| v.as_str()) {
+                    Some(p_str) => {
+                        let p = PathBuf::from(p_str);
+                        if !p.exists() {
+                            Err(format!("File does not exist: {p_str}"))
+                        } else {
+                            self.load_from_path(&p);
+                            if let Some(ref d) = self.doc {
+                                Ok(serde_json::json!({
+                                    "ok": true,
+                                    "title": d.title,
+                                    "width": d.width,
+                                    "height": d.height,
+                                    "layers": d.layers.len()
+                                }))
+                            } else {
+                                Err(self.status.clone())
+                            }
+                        }
+                    }
+                    None => Err("open_image requires 'path'".into()),
+                };
+                let _ = cmd.reply.send(res);
+                continue;
+            }
+
+            let exec = execute_document_command(
+                &cmd.method,
+                &cmd.params,
+                &mut self.doc,
+                &mut self.history,
+            );
+            match exec {
+                Ok((val, did_mutate)) => {
+                    if !had_doc && self.doc.is_some() {
+                        if let Some(new_doc) = self.doc.take() {
+                            let title = new_doc.title.clone();
+                            self.open_new_document(
+                                new_doc,
+                                None,
+                                format!("Automation created '{title}'."),
+                            );
+                        }
+                    } else if did_mutate {
+                        self.doc_dirty = true;
+                        self.canvas.dirty_composite = true;
+                        self.live_filter.cached_small_src = None;
+                        if self.ofx.live_preview_enabled {
+                            self.ofx.preview_dirty = true;
+                        }
+                    }
+                    let _ = cmd.reply.send(Ok(val));
+                }
+                Err(e) => {
+                    let _ = cmd.reply.send(Err(e));
+                }
+            }
+        }
+        ctx.request_repaint();
     }
 
     fn poll_gmic_job(&mut self) {
@@ -1981,6 +2356,8 @@ impl KromaApp {
         let mut do_discard_and_close_app = false;
         let mut do_save_and_close_img = false;
         let mut do_discard_and_close_img = false;
+        let mut want_bridge_start = false;
+        let mut want_bridge_stop = false;
 
         match &mut self.dialog {
             ActiveDialog::None => {}
@@ -2601,6 +2978,253 @@ impl KromaApp {
                     close_dialog = true;
                 }
             }
+            ActiveDialog::SaveStyleRecipe { name, description } => {
+                let mut open = true;
+                let adj_count = self
+                    .doc
+                    .as_ref()
+                    .map(|d| {
+                        d.layers
+                            .iter()
+                            .filter(|l| {
+                                l.visible
+                                    && matches!(
+                                        l.kind,
+                                        kroma_core::LayerKind::Adjustment(_)
+                                            | kroma_core::LayerKind::Fill(_)
+                                    )
+                            })
+                            .count()
+                    })
+                    .unwrap_or(0);
+                egui::Window::new("🎨 Save Workflow Style Recipe")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                    .open(&mut open)
+                    .show(ctx, |ui| {
+                        ui.label(format!(
+                            "Capture your {adj_count} visible Adjustment / Fill layer(s) + Scope telemetry\ninto a reusable JSON recipe for 1-click replay & AI Agent learning!"
+                        ));
+                        ui.add_space(6.0);
+                        egui::Grid::new("save_recipe_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                            ui.label("Recipe Name:");
+                            ui.add(egui::TextEdit::singleline(name).desired_width(230.0));
+                            ui.end_row();
+                            ui.label("Notes / Mood:");
+                            ui.add(egui::TextEdit::singleline(description).desired_width(230.0));
+                            ui.end_row();
+                        });
+                        if adj_count == 0 {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new("⚠ Add at least one visible Adjustment or Fill layer first.")
+                                    .color(Color32::from_rgb(245, 190, 95)),
+                            );
+                        }
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let trimmed = name.trim().to_string();
+                            if ui
+                                .add_enabled(
+                                    !trimmed.is_empty() && adj_count > 0,
+                                    egui::Button::new("💾 Save Style Recipe"),
+                                )
+                                .clicked()
+                            {
+                                if let Some(ref d) = self.doc {
+                                    let scopes = compute_scopes_metrics(&d.composite());
+                                    let recipe = extract_style_recipe(d, &trimmed, description.trim(), Some(scopes));
+                                    match save_style_recipe(&recipe) {
+                                        Ok(p) => {
+                                            self.status = format!(
+                                                "Saved Style Recipe '{}' ({} steps) to {}",
+                                                recipe.name,
+                                                recipe.steps.len(),
+                                                p.display()
+                                            );
+                                            close_dialog = true;
+                                        }
+                                        Err(e) => {
+                                            self.status = format!("Failed to save recipe: {e}");
+                                        }
+                                    }
+                                }
+                            }
+                            if ui.button("Cancel").clicked() {
+                                close_dialog = true;
+                            }
+                        });
+                    });
+                if !open {
+                    close_dialog = true;
+                }
+            }
+            ActiveDialog::AutomationBridge => {
+                let mut open = true;
+                let is_running = self.automation_bridge.is_some();
+                let active_port = self
+                    .automation_bridge
+                    .as_ref()
+                    .map(|b| b.port)
+                    .unwrap_or(self.automation_cfg.port);
+                let exe_path = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| "kroma".to_string());
+                let mcp_json = format!(
+                    "{{\n  \"mcpServers\": {{\n    \"kroma\": {{\n      \"command\": \"{exe_path}\",\n      \"args\": [\"--mcp\"]\n    }}\n  }}\n}}"
+                );
+                let http_mcp_url = format!("http://127.0.0.1:{active_port}/mcp");
+                let mut want_install_sdk = false;
+
+                egui::Window::new("🤖 Automation, Python Scripting & AI Agent Bridge (MCP)")
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_width(570.0)
+                    .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                    .open(&mut open)
+                    .show(ctx, |ui| {
+                        ui.label(
+                            egui::RichText::new(
+                                "Unrestricted local loopback API (127.0.0.1 only · 0% idle CPU · 100% Ctrl+Z Undoable).\n\
+                                 Drive Kroma from Python (NumPy/OpenCV/PyTorch/Pillow) or AI Agents (LM Studio, Ollama, Gemini/Antigravity, Claude)!",
+                            )
+                            .size(11.5)
+                            .color(Color32::from_rgb(190, 205, 220)),
+                        );
+                        ui.add_space(6.0);
+
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if is_running {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "● LIVE on http://127.0.0.1:{active_port}"
+                                        ))
+                                        .strong()
+                                        .color(Color32::from_rgb(115, 235, 155)),
+                                    );
+                                    if ui.button("⏹ Stop Bridge").clicked() {
+                                        want_bridge_stop = true;
+                                    }
+                                } else {
+                                    ui.label(
+                                        egui::RichText::new("○ Stopped")
+                                            .strong()
+                                            .color(Color32::from_rgb(185, 185, 195)),
+                                    );
+                                    if ui.button("▶ Start Local Bridge").clicked() {
+                                        want_bridge_start = true;
+                                    }
+                                }
+                                ui.separator();
+                                ui.label("Port:");
+                                let mut port_u32 = self.automation_cfg.port as u32;
+                                if ui
+                                    .add_enabled(
+                                        !is_running,
+                                        egui::DragValue::new(&mut port_u32).range(1024..=65535),
+                                    )
+                                    .changed()
+                                {
+                                    self.automation_cfg.port = port_u32 as u16;
+                                    let _ = save_automation_config(&self.automation_cfg);
+                                }
+                            });
+                            if ui
+                                .checkbox(
+                                    &mut self.automation_cfg.auto_start,
+                                    "Auto-start Bridge when Kroma launches",
+                                )
+                                .changed()
+                            {
+                                let _ = save_automation_config(&self.automation_cfg);
+                            }
+                            if let Some(ref err) = self.automation_last_error {
+                                ui.label(
+                                    egui::RichText::new(format!("⚠ {err}"))
+                                        .color(Color32::from_rgb(255, 130, 120)),
+                                );
+                            }
+                        });
+
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("🔌 Universal MCP Config (LM Studio · Ollama · Antigravity · Claude)").strong());
+                        ui.label(
+                            egui::RichText::new(
+                                "Works with BOTH live GUI editing (proxies automatically when Bridge is running) AND 100% headless batch mode!",
+                            )
+                            .size(10.5)
+                            .color(Color32::from_rgb(160, 175, 190)),
+                        );
+                        let mut ro_json = mcp_json.clone();
+                        ui.add(
+                            egui::TextEdit::multiline(&mut ro_json)
+                                .code_editor()
+                                .desired_rows(7)
+                                .desired_width(f32::INFINITY),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("📋 Copy MCP JSON").clicked() {
+                                ui.ctx().copy_text(mcp_json.clone());
+                                self.status = "Copied MCP config JSON to clipboard!".into();
+                            }
+                            if ui.button("📋 Copy HTTP MCP URL").clicked() {
+                                ui.ctx().copy_text(http_mcp_url.clone());
+                                self.status = format!("Copied {http_mcp_url} to clipboard!");
+                            }
+                            ui.label(
+                                egui::RichText::new(&http_mcp_url)
+                                    .monospace()
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(140, 195, 240)),
+                            );
+                        });
+
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.label(egui::RichText::new("🐍 Unrestricted Python SDK & Starter Scripts").strong());
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("📦 Install / Refresh kroma.py & 3 Starter Scripts").clicked() {
+                                want_install_sdk = true;
+                            }
+                            if ui.button("📂 Open Scripts Folder").clicked() {
+                                let dir = scripts_dir();
+                                let _ = fs::create_dir_all(&dir);
+                                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                            }
+                        });
+                        if !self.script_last_log.is_empty() {
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new("Last Script Output:").size(11.0).strong());
+                            egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                                ui.label(egui::RichText::new(&self.script_last_log).monospace().size(10.5));
+                            });
+                        }
+
+                        ui.add_space(8.0);
+                        if ui.button("Close").clicked() {
+                            close_dialog = true;
+                        }
+                    });
+
+                if want_install_sdk {
+                    match install_python_sdk_and_starters() {
+                        Ok(dir) => {
+                            self.status = format!(
+                                "Installed kroma.py & starter scripts to {} — run them from the Scripts menu!",
+                                dir.display()
+                            );
+                        }
+                        Err(e) => {
+                            self.status = format!("Failed to install Python SDK: {e}");
+                        }
+                    }
+                }
+                if !open {
+                    close_dialog = true;
+                }
+            }
             ActiveDialog::DisplayColorManagement => {
                 let mut open = true;
                 let mut cfg_changed = false;
@@ -2920,6 +3544,12 @@ impl KromaApp {
             self.dialog = ActiveDialog::None;
             self.close_active_image_now();
         }
+        if want_bridge_start {
+            self.start_automation_bridge(ctx);
+        }
+        if want_bridge_stop {
+            self.stop_automation_bridge();
+        }
     }
 }
 
@@ -2946,6 +3576,12 @@ struct KromaTabViewer<'a> {
     ofx: &'a mut OfxUiState,
     status: &'a mut String,
     pending_action: &'a mut PendingUiAction,
+    studio_tabs_mode: StudioTabsMode,
+    active_studio_tab: &'a mut KromaTab,
+    /// Tabs inside a crowded studio leaf that should show full text titles in `TopCompact` mode (2 tabs: active + primary!).
+    top_full_label_tabs: [Option<KromaTab>; 2],
+    /// Whether the studio tabs live in a crowded (>=3 tab) leaf in `TopCompact` mode.
+    top_compact_active: bool,
 }
 
 #[derive(Default)]
@@ -2959,6 +3595,7 @@ enum PendingUiAction {
     NewCanvasDialog,
     ActivateDoc(u64),
     CloseDoc(u64),
+    SetStudioTabsMode(StudioTabsMode),
     ApplySelectedFilter,
     RunOfxPreview,
     RunOfxApplyFull,
@@ -2978,6 +3615,7 @@ impl<'a> TabViewer for KromaTabViewer<'a> {
     fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
         match *tab {
             KromaTab::Canvas => "Start Gallery".into(),
+            KromaTab::StudioHub => self.active_studio_tab.title().into(),
             KromaTab::Document(id) => {
                 if self.active_doc_id == Some(id) {
                     if let Some(ref d) = self.doc {
@@ -2990,15 +3628,75 @@ impl<'a> TabViewer for KromaTabViewer<'a> {
                 }
                 "Image".into()
             }
-            other => other.title().into(),
+            other => {
+                if self.studio_tabs_mode == StudioTabsMode::TopCompact
+                    && self.top_compact_active
+                    && other.is_studio_member()
+                    && !self.top_full_label_tabs.contains(&Some(other))
+                {
+                    // Compact icon-only tab slot — crisp vector icon painted in `on_tab_button`!
+                    "    ".into()
+                } else {
+                    other.title().into()
+                }
+            }
         }
     }
 
-    fn closeable(&mut self, tab: &mut Self::Tab) -> bool {
+    fn on_tab_button(&mut self, tab: &mut Self::Tab, response: &egui::Response) {
+        if self.studio_tabs_mode == StudioTabsMode::TopCompact
+            && self.top_compact_active
+            && tab.is_studio_member()
+            && !self.top_full_label_tabs.contains(&Some(*tab))
+        {
+            if let Some(icon_key) = tab.studio_icon_key() {
+                let painter = response
+                    .ctx
+                    .layer_painter(response.layer_id)
+                    .with_clip_rect(response.rect);
+                let col = if response.hovered() {
+                    Color32::WHITE
+                } else {
+                    Color32::from_rgb(180, 192, 204)
+                };
+                let icon_rect = Rect::from_center_size(response.rect.center(), Vec2::splat(16.0));
+                draw_studio_tab_icon(&painter, icon_rect, icon_key, col);
+            }
+            response.clone().on_hover_text(tab.studio_tooltip());
+        }
+    }
+
+    fn is_closeable(&self, tab: &Self::Tab) -> bool {
         match *tab {
             KromaTab::Canvas => self.doc.is_some(),
             KromaTab::Document(_) => true,
-            _ => true,
+            KromaTab::StudioHub => false,
+            other => {
+                if self.studio_tabs_mode == StudioTabsMode::TopCompact
+                    && self.top_compact_active
+                    && other.is_studio_member()
+                    && !self.top_full_label_tabs.contains(&Some(other))
+                {
+                    // Hide close `×` on compact icon tabs so all 6 studio tabs fit cleanly in one row!
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
+
+    fn context_menu(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab, _path: egui_dock::NodePath) {
+        if *tab == KromaTab::StudioHub || tab.is_studio_member() {
+            if self.studio_tabs_mode == StudioTabsMode::SideRail {
+                if ui.button("▤ Switch to Top Compact Tabs").clicked() {
+                    *self.pending_action = PendingUiAction::SetStudioTabsMode(StudioTabsMode::TopCompact);
+                    ui.close();
+                }
+            } else if ui.button("◧ Switch to Side Icon Bar (Blender-style)").clicked() {
+                *self.pending_action = PendingUiAction::SetStudioTabsMode(StudioTabsMode::SideRail);
+                ui.close();
+            }
         }
     }
 
@@ -3015,19 +3713,26 @@ impl<'a> TabViewer for KromaTabViewer<'a> {
                 *self.pending_action = PendingUiAction::CloseDoc(id);
                 OnCloseResponse::Ignore
             }
+            KromaTab::StudioHub => OnCloseResponse::Ignore,
             _ => OnCloseResponse::Close,
         }
     }
 
     fn scroll_bars(&self, tab: &Self::Tab) -> [bool; 2] {
-        // Tabs that manage their own layout / internal ScrollArea must NOT spawn a competing outer dock scrollbar!
+        // Tabs with their own layout / Blender left icon rail manage scrolling internally so the
+        // icon strip stays pinned and never spawns a competing outer dock scrollbar!
         match tab {
             KromaTab::Canvas
             | KromaTab::Document(_)
+            | KromaTab::StudioHub
             | KromaTab::Layers
             | KromaTab::Scopes
             | KromaTab::BrushPresets
-            | KromaTab::OfxStudio => [false, false],
+            | KromaTab::OfxStudio
+            | KromaTab::AdvColor
+            | KromaTab::SpecificColor
+            | KromaTab::Filters
+            | KromaTab::AiStudio => [false, false],
             _ => [false, true],
         }
     }
@@ -3141,39 +3846,38 @@ impl<'a> TabViewer for KromaTabViewer<'a> {
                     *self.status = format!("Activated brush preset '{name}' (Press F5 to customize!).");
                 }
             }
-            KromaTab::AdvColor => {
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.color_ui.show_advanced(ui, &mut self.brush.color);
+            KromaTab::StudioHub => {
+                let active = *self.active_studio_tab;
+                self.with_blender_panel_rail(ui, active, |this, ui| {
+                    this.show_studio_panel_body(ui, active);
                 });
             }
-            KromaTab::SpecificColor => {
-                let (depth, gamma) = self
-                    .doc
-                    .as_ref()
-                    .map(|d| (d.depth, d.gamma))
-                    .unwrap_or((ColorDepth::U8, GammaSpace::Srgb));
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    self.color_ui.show_specific(ui, &mut self.brush.color, depth, gamma);
-                });
-            }
-            KromaTab::Scopes => {
-                let (img_opt, rev) = match self.canvas.live_scope_source() {
-                    Some((img, r)) => (Some(img), r),
-                    None => (None, 0),
-                };
-                self.scopes.show(ui, img_opt, rev);
-            }
-            KromaTab::Filters => self.show_filters_panel(ui),
-            KromaTab::OfxStudio => {
-                let has_doc = self.doc.is_some();
-                match self.ofx.show_docker(ui, has_doc, self.status) {
-                    OfxUiAction::RequestPreview => *self.pending_action = PendingUiAction::RunOfxPreview,
-                    OfxUiAction::RequestApplyFull => *self.pending_action = PendingUiAction::RunOfxApplyFull,
-                    OfxUiAction::CancelPreview => self.canvas.clear_preview(),
-                    OfxUiAction::None => {}
+            KromaTab::AdvColor
+            | KromaTab::SpecificColor
+            | KromaTab::Scopes
+            | KromaTab::Filters
+            | KromaTab::OfxStudio
+            | KromaTab::AiStudio => {
+                let t = *tab;
+                *self.active_studio_tab = t;
+                let pane_rect = ui.available_rect_before_wrap();
+                self.show_studio_panel_body(ui, t);
+                // Quick 1-click flip back to Blender Side Icon Bar (matching the `⬏` button on the side rail!)
+                if self.studio_tabs_mode == StudioTabsMode::TopCompact {
+                    let btn_rect = Rect::from_min_size(
+                        egui::Pos2::new(pane_rect.max.x - 24.0, pane_rect.max.y - 22.0),
+                        Vec2::new(22.0, 20.0),
+                    );
+                    let mut overlay = ui.new_child(egui::UiBuilder::new().max_rect(btn_rect));
+                    if overlay
+                        .small_button("◧")
+                        .on_hover_text("Switch Studio Tabs to Side Icon Bar (Blender-style)")
+                        .clicked()
+                    {
+                        *self.pending_action = PendingUiAction::SetStudioTabsMode(StudioTabsMode::SideRail);
+                    }
                 }
             }
-            KromaTab::AiStudio => self.show_ai_studio_panel(ui),
             KromaTab::Layers => {
                 if let Some(ref mut doc) = self.doc {
                     let prev_rev = doc.revision;
@@ -3200,6 +3904,135 @@ impl<'a> TabViewer for KromaTabViewer<'a> {
 }
 
 impl<'a> KromaTabViewer<'a> {
+    fn show_studio_panel_body(&mut self, ui: &mut egui::Ui, tab: KromaTab) {
+        match tab {
+            KromaTab::AdvColor => {
+                egui::ScrollArea::vertical().id_salt("kroma_adv_color_scroll").show(ui, |ui| {
+                    self.color_ui.show_advanced(ui, &mut self.brush.color);
+                });
+            }
+            KromaTab::SpecificColor => {
+                let (depth, gamma) = self
+                    .doc
+                    .as_ref()
+                    .map(|d| (d.depth, d.gamma))
+                    .unwrap_or((ColorDepth::U8, GammaSpace::Srgb));
+                egui::ScrollArea::vertical().id_salt("kroma_spec_color_scroll").show(ui, |ui| {
+                    self.color_ui.show_specific(ui, &mut self.brush.color, depth, gamma);
+                });
+            }
+            KromaTab::Scopes => {
+                let (img_opt, rev) = match self.canvas.live_scope_source() {
+                    Some((img, r)) => (Some(img), r),
+                    None => (None, 0),
+                };
+                self.scopes.show(ui, img_opt, rev);
+            }
+            KromaTab::Filters => {
+                egui::ScrollArea::vertical().id_salt("kroma_studio_actions_scroll").show(ui, |ui| {
+                    self.show_filters_panel(ui);
+                });
+            }
+            KromaTab::OfxStudio => {
+                let has_doc = self.doc.is_some();
+                match self.ofx.show_docker(ui, has_doc, self.status) {
+                    OfxUiAction::RequestPreview => *self.pending_action = PendingUiAction::RunOfxPreview,
+                    OfxUiAction::RequestApplyFull => *self.pending_action = PendingUiAction::RunOfxApplyFull,
+                    OfxUiAction::CancelPreview => self.canvas.clear_preview(),
+                    OfxUiAction::None => {}
+                }
+            }
+            KromaTab::AiStudio => {
+                egui::ScrollArea::vertical().id_salt("kroma_ai_studio_scroll").show(ui, |ui| {
+                    self.show_ai_studio_panel(ui);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// Blender-style vertical icon bar docked cleanly on the LEFT edge of the Studio panel!
+    /// Stays pinned while the panel content on its right scrolls independently, with ZERO duplicate top tabs!
+    fn with_blender_panel_rail(
+        &mut self,
+        ui: &mut egui::Ui,
+        active_tab: KromaTab,
+        content: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let full_rect = ui.available_rect_before_wrap();
+        let rail_w = 34.0f32.min((full_rect.width() * 0.25).max(28.0));
+        let rail_rect = Rect::from_min_max(
+            full_rect.min,
+            egui::Pos2::new(full_rect.min.x + rail_w, full_rect.max.y),
+        );
+        let body_rect = Rect::from_min_max(
+            egui::Pos2::new((rail_rect.max.x + 4.0).min(full_rect.max.x), full_rect.min.y),
+            full_rect.max,
+        );
+
+        // Recessed darker Blender-style left icon gutter + vertical hairline divider
+        ui.painter().rect_filled(rail_rect, CornerRadius::ZERO, Color32::from_rgb(38, 42, 47));
+        ui.painter().line_segment(
+            [rail_rect.right_top(), rail_rect.right_bottom()],
+            Stroke::new(1.0, Color32::from_rgb(60, 66, 74)),
+        );
+
+        let mut rail_ui = ui.new_child(egui::UiBuilder::new().max_rect(rail_rect.shrink2(Vec2::new(2.0, 4.0))));
+        rail_ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for &tab in &KromaTab::STUDIO_GROUP {
+                let is_active = tab == active_tab;
+                let (r, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
+                let bg = if is_active {
+                    Color32::from_rgb(44, 108, 148)
+                } else if resp.hovered() {
+                    Color32::from_rgb(60, 68, 76)
+                } else {
+                    Color32::TRANSPARENT
+                };
+                if bg != Color32::TRANSPARENT {
+                    ui.painter().rect_filled(r, CornerRadius::same(4), bg);
+                }
+                if is_active {
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(
+                            egui::Pos2::new(r.min.x, r.min.y + 4.0),
+                            egui::Pos2::new(r.min.x + 2.5, r.max.y - 4.0),
+                        ),
+                        CornerRadius::same(1),
+                        Color32::from_rgb(80, 200, 255),
+                    );
+                }
+                let col = if is_active {
+                    Color32::WHITE
+                } else if resp.hovered() {
+                    Color32::from_rgb(230, 240, 250)
+                } else {
+                    Color32::from_rgb(172, 184, 196)
+                };
+                if let Some(icon) = tab.studio_icon_key() {
+                    draw_studio_tab_icon(ui.painter(), r.shrink(3.5), icon, col);
+                }
+                if resp.on_hover_text(tab.studio_tooltip()).clicked() && !is_active {
+                    *self.active_studio_tab = tab;
+                }
+            }
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(2.0);
+            if ui
+                .small_button("⬏")
+                .on_hover_text("Switch Studio Tabs to Top Bar (Compact Icons)")
+                .clicked()
+            {
+                *self.pending_action = PendingUiAction::SetStudioTabsMode(StudioTabsMode::TopCompact);
+            }
+        });
+
+        let mut body_ui = ui.new_child(egui::UiBuilder::new().max_rect(body_rect));
+        content(self, &mut body_ui);
+    }
+
     fn show_empty_canvas_welcome(&mut self, ui: &mut egui::Ui) {
         let logo = get_kroma_logo_texture(ui.ctx());
         match self.recent_gallery.show(ui, self.recent_files, logo.as_ref()) {
@@ -3924,6 +4757,34 @@ impl eframe::App for KromaApp {
             apply_krita_theme(&ctx);
             self.theme_applied = true;
         }
+        // Reliable X11/XWayland/Wayland maximized launch: sends ViewportCommand::Maximized(true)
+        // right after the OS window maps so Linux window managers never ignore startup maximize!
+        match self.startup_maximize_step {
+            0 => {
+                self.startup_maximize_step = 1;
+                ctx.request_repaint();
+            }
+            1 => {
+                self.startup_maximize_step = 2;
+                ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
+            }
+            _ => {}
+        }
+        if (self.ui_scale - self.ui_scale_applied).abs() > 1e-4 {
+            self.ui_scale_applied = self.ui_scale;
+            ctx.set_zoom_factor(self.ui_scale.clamp(0.80, 1.60));
+        }
+
+        // F11 toggles borderless fullscreen anytime (Kroma starts Maximized by default!)
+        if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+            self.is_fullscreen = !self.is_fullscreen;
+            ctx.send_viewport_cmd(ViewportCommand::Fullscreen(self.is_fullscreen));
+            self.status = if self.is_fullscreen {
+                "Entered Fullscreen mode (press F11 to return to maximized window).".into()
+            } else {
+                "Exited Fullscreen mode.".into()
+            };
+        }
 
         // Dynamic Window Title — ONLY send ViewportCommand::Title when the string actually changes!
         // (Sending ViewportCommand::Title every frame forced a nonstop 60-144 FPS idle repaint loop!)
@@ -3975,7 +4836,9 @@ impl eframe::App for KromaApp {
         self.poll_gmic_job();
         self.poll_ofx_job(&ctx);
         self.poll_save_job(&ctx);
-        if self.ai.busy_label.is_some() || self.gmic.busy {
+        self.poll_automation_bridge(&ctx);
+        self.poll_script_job();
+        if self.ai.busy_label.is_some() || self.gmic.busy || self.script_busy.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(80));
         }
 
@@ -4755,6 +5618,128 @@ impl eframe::App for KromaApp {
                     }
                 });
 
+                // Scripts, Style Recipes & AI Agent Menu!
+                ui.menu_button("Scripts", |ui| {
+                    ui.menu_button("🎨 Style Recipes (Workflow Memory)", |ui| {
+                        let has_doc = self.doc.is_some();
+                        if ui
+                            .add_enabled(has_doc, egui::Button::new("💾 Save Current Stack as Style Recipe…"))
+                            .clicked()
+                        {
+                            let def_name = self
+                                .doc
+                                .as_ref()
+                                .map(|d| format!("{} Look", d.title.trim_end_matches(".kra")))
+                                .unwrap_or_else(|| "My Signature Look".into());
+                            self.dialog = ActiveDialog::SaveStyleRecipe {
+                                name: def_name,
+                                description: String::new(),
+                            };
+                            ui.close();
+                        }
+                        let recipes = list_style_recipes();
+                        if recipes.is_empty() {
+                            ui.separator();
+                            ui.label(
+                                egui::RichText::new("No saved recipes yet — edit a photo & save your stack!")
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(150, 165, 180)),
+                            );
+                        } else {
+                            ui.separator();
+                            for r in recipes {
+                                ui.horizontal(|ui| {
+                                    let lbl = format!("▶ {} ({} layers)", r.name, r.steps.len());
+                                    if ui.add_enabled(has_doc, egui::Button::new(lbl)).clicked() {
+                                        if let Some(loaded) = load_style_recipe_by_name(&r.name) {
+                                            if let Some(ref mut d) = self.doc {
+                                                self.history.push(format!("Apply Recipe: {}", loaded.name), d);
+                                                let added = apply_style_recipe(d, &loaded, 1.0);
+                                                self.doc_dirty = true;
+                                                self.canvas.dirty_composite = true;
+                                                self.status = format!(
+                                                    "Applied Style Recipe '{}' ({added} non-destructive layers added — Ctrl+Z to undo).",
+                                                    loaded.name,
+                                                );
+                                            }
+                                        }
+                                        ui.close();
+                                    }
+                                    if ui.small_button("🗑").on_hover_text("Delete Style Recipe").clicked() {
+                                        let _ = delete_style_recipe(&r.name);
+                                        self.status = format!("Deleted Style Recipe '{}'.", r.name);
+                                    }
+                                });
+                            }
+                        }
+                    });
+
+                    ui.separator();
+                    let scripts = list_user_scripts();
+                    if let Some(ref running) = self.script_busy {
+                        ui.label(
+                            egui::RichText::new(format!("⏳ Running {running}…"))
+                                .color(Color32::from_rgb(120, 210, 255)),
+                        );
+                    }
+                    if scripts.is_empty() {
+                        ui.label(
+                            egui::RichText::new("No Python scripts installed yet.")
+                                .size(10.5)
+                                .color(Color32::from_rgb(150, 165, 180)),
+                        );
+                    } else {
+                        for sp in scripts {
+                            let label = sp
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("script.py")
+                                .to_string();
+                            if ui
+                                .add_enabled(
+                                    self.script_busy.is_none(),
+                                    egui::Button::new(format!("🐍 {label}")),
+                                )
+                                .clicked()
+                            {
+                                self.run_python_script(sp, &ctx);
+                                ui.close();
+                            }
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("📦 Install Python SDK (kroma.py) & Starter Scripts").clicked() {
+                        match install_python_sdk_and_starters() {
+                            Ok(dir) => {
+                                self.status = format!(
+                                    "Installed kroma.py & 3 starter scripts in {}!",
+                                    dir.display()
+                                );
+                            }
+                            Err(e) => {
+                                self.status = format!("SDK install failed: {e}");
+                            }
+                        }
+                        ui.close();
+                    }
+                    if ui.button("📂 Open Scripts Folder").clicked() {
+                        let dir = scripts_dir();
+                        let _ = fs::create_dir_all(&dir);
+                        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                        ui.close();
+                    }
+                    ui.separator();
+                    let bridge_lbl = if let Some(ref b) = self.automation_bridge {
+                        format!("🤖 AI Agent & MCP Bridge… (LIVE :{} ✔)", b.port)
+                    } else {
+                        "🤖 AI Agent & MCP Bridge…".to_string()
+                    };
+                    if ui.button(bridge_lbl).clicked() {
+                        self.dialog = ActiveDialog::AutomationBridge;
+                        ui.close();
+                    }
+                });
+
                 // Settings Menu (ALWAYS accessible even when no image is loaded!)
                 ui.menu_button("Settings", |ui| {
                     if ui.button("⌨ Keyboard Shortcuts…").clicked() {
@@ -4763,6 +5748,15 @@ impl eframe::App for KromaApp {
                     }
                     if ui.button("🧩 Modules & Plug-ins…").clicked() {
                         self.modules_window_open = true;
+                        ui.close();
+                    }
+                    let auto_lbl = if let Some(ref b) = self.automation_bridge {
+                        format!("🤖 Automation, Python & MCP Bridge… (LIVE :{} ✔)", b.port)
+                    } else {
+                        "🤖 Automation, Python & MCP Bridge…".to_string()
+                    };
+                    if ui.button(auto_lbl).clicked() {
+                        self.dialog = ActiveDialog::AutomationBridge;
                         ui.close();
                     }
                     if ui.button("🖌 Brush Settings Editor (F5)…").clicked() {
@@ -4778,6 +5772,50 @@ impl eframe::App for KromaApp {
                         self.dialog = ActiveDialog::DisplayColorManagement;
                         ui.close();
                     }
+                    ui.menu_button(
+                        format!("🔍 UI Scale ({:.0}%)", self.ui_scale * 100.0),
+                        |ui| {
+                            ui.label(
+                                egui::RichText::new("Scale all menus, icons, tabs & sliders (canvas pixels stay 1:1!)")
+                                    .size(10.5)
+                                    .color(Color32::from_rgb(165, 180, 195)),
+                            );
+                            ui.add_space(4.0);
+                            ui.horizontal_wrapped(|ui| {
+                                for &preset in &[0.90f32, 1.0, 1.15, 1.25, 1.40, 1.50] {
+                                    let sel = (self.ui_scale - preset).abs() < 0.02;
+                                    if ui
+                                        .selectable_label(sel, format!("{:.0}%", preset * 100.0))
+                                        .clicked()
+                                    {
+                                        self.ui_scale = preset;
+                                        self.ui_scale_draft = preset;
+                                        self.workspaces.ui_scale = preset;
+                                        let _ = self.workspaces.save_to_disk();
+                                        self.status = format!("UI Scale set to {:.0}%.", preset * 100.0);
+                                    }
+                                }
+                            });
+                            ui.add_space(4.0);
+                            let mut pct = self.ui_scale_draft * 100.0;
+                            let resp = ui.add(
+                                egui::Slider::new(&mut pct, 80.0..=160.0)
+                                    .step_by(5.0)
+                                    .fixed_decimals(0)
+                                    .suffix("%"),
+                            );
+                            if resp.changed() {
+                                self.ui_scale_draft = (pct / 100.0).clamp(0.80, 1.60);
+                            }
+                            // Apply cleanly on drag stop / Enter so the slider never shifts under your pointer while dragging!
+                            if resp.drag_stopped() || (resp.lost_focus() && (self.ui_scale - self.ui_scale_draft).abs() > 1e-3) {
+                                self.ui_scale = self.ui_scale_draft;
+                                self.workspaces.ui_scale = self.ui_scale;
+                                let _ = self.workspaces.save_to_disk();
+                                self.status = format!("UI Scale set to {:.0}%.", self.ui_scale * 100.0);
+                            }
+                        },
+                    );
                     if ui
                         .checkbox(&mut self.fast_scrub_preview, "⚡ Fast Low-Res Preview While Dragging")
                         .on_hover_text("Off (Default): razor-sharp full-resolution viewport preview while adjusting Tone Curves & Filter Layers.\nOn: uses a lightweight 1200px proxy while dragging for maximum FPS on very heavy stacks.")
@@ -4840,6 +5878,32 @@ impl eframe::App for KromaApp {
                     });
                     ui.menu_button("Dockers", |ui| {
                         ui.checkbox(&mut self.show_tool_rail, "Left Tool Rail");
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("Studio Tabs Style")
+                                .size(10.5)
+                                .color(Color32::from_rgb(155, 170, 185)),
+                        );
+                        if ui
+                            .selectable_label(
+                                self.studio_tabs_mode == StudioTabsMode::SideRail,
+                                "◧ Side Icon Bar (Blender-style, 1 Header)",
+                            )
+                            .clicked()
+                        {
+                            self.set_studio_tabs_mode(StudioTabsMode::SideRail);
+                            ui.close();
+                        }
+                        if ui
+                            .selectable_label(
+                                self.studio_tabs_mode == StudioTabsMode::TopCompact,
+                                "▤ Top Bar (Full Tabs + Compact Icons)",
+                            )
+                            .clicked()
+                        {
+                            self.set_studio_tabs_mode(StudioTabsMode::TopCompact);
+                            ui.close();
+                        }
                         ui.separator();
                         for tab in [
                             KromaTab::Canvas,
@@ -5172,6 +6236,40 @@ impl eframe::App for KromaApp {
             bg.canvas.fast_scrub_preview = self.fast_scrub_preview;
         }
 
+        // Compute which 2 Studio tabs get full text labels in `TopCompact` mode (active tab + primary sibling);
+        // the remaining studio tabs collapse cleanly into crisp vector icons so all 6 fit in one row!
+        let mut top_compact_active = false;
+        let mut top_full_label_tabs: [Option<KromaTab>; 2] = [None, None];
+        if self.studio_tabs_mode == StudioTabsMode::TopCompact {
+            if let Some(loc) = KromaTab::STUDIO_GROUP
+                .iter()
+                .find_map(|t| self.dock_state.find_tab(t))
+            {
+                if let Some(leaf) = self.dock_state[loc.surface][loc.node].get_leaf() {
+                    let studio_count = leaf.tabs().iter().filter(|t| t.is_studio_member()).count();
+                    if studio_count >= 3 {
+                        top_compact_active = true;
+                        let active_in_leaf = leaf.tabs().get(leaf.active.0).copied();
+                        top_full_label_tabs[0] = active_in_leaf;
+                        // Keep a second familiar tab full-size too (`AdvColor`, or `Scopes` when `AdvColor` is active)
+                        let second_pref = if active_in_leaf == Some(KromaTab::AdvColor) {
+                            KromaTab::Scopes
+                        } else {
+                            KromaTab::AdvColor
+                        };
+                        top_full_label_tabs[1] = if leaf.tabs().contains(&second_pref) {
+                            Some(second_pref)
+                        } else {
+                            leaf.tabs()
+                                .iter()
+                                .copied()
+                                .find(|&t| t.is_studio_member() && Some(t) != active_in_leaf)
+                        };
+                    }
+                }
+            }
+        }
+
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(Color32::from_rgb(35, 38, 41)))
             .show(ui, |ui| {
@@ -5198,6 +6296,10 @@ impl eframe::App for KromaApp {
                     ofx: &mut self.ofx,
                     status: &mut self.status,
                     pending_action: &mut pending,
+                    studio_tabs_mode: self.studio_tabs_mode,
+                    active_studio_tab: &mut self.active_studio_tab,
+                    top_full_label_tabs,
+                    top_compact_active,
                 };
                 DockArea::new(&mut self.dock_state)
                     .style(Style::from_egui(ui.style().as_ref()))
@@ -5312,6 +6414,10 @@ impl eframe::App for KromaApp {
                         ofx: &mut self.ofx,
                         status: &mut self.status,
                         pending_action: &mut pending,
+                        studio_tabs_mode: self.studio_tabs_mode,
+                        active_studio_tab: &mut self.active_studio_tab,
+                        top_full_label_tabs: [None, None],
+                        top_compact_active: false,
                     };
                     viewer.show_tool_options_panel(ui);
                 });
@@ -5352,6 +6458,10 @@ impl eframe::App for KromaApp {
                         ofx: &mut self.ofx,
                         status: &mut self.status,
                         pending_action: &mut pending,
+                        studio_tabs_mode: self.studio_tabs_mode,
+                        active_studio_tab: &mut self.active_studio_tab,
+                        top_full_label_tabs: [None, None],
+                        top_compact_active: false,
                     };
                     viewer.show_modules_panel(ui);
                 });
@@ -5410,6 +6520,7 @@ impl eframe::App for KromaApp {
             }
             PendingUiAction::ActivateDoc(id) => self.activate_doc(id),
             PendingUiAction::CloseDoc(id) => self.request_close_doc(id),
+            PendingUiAction::SetStudioTabsMode(mode) => self.set_studio_tabs_mode(mode),
             PendingUiAction::ApplySelectedFilter => self.apply_selected_filter(),
             PendingUiAction::RunOfxPreview => self.spawn_ofx_preview(ctx.clone()),
             PendingUiAction::RunOfxApplyFull => self.spawn_ofx_apply_full(ctx.clone()),
@@ -5438,7 +6549,12 @@ impl eframe::App for KromaApp {
     }
 
     fn on_exit(&mut self) {
-        self.workspaces.save_last_session(&self.dock_state, self.show_tool_rail);
+        self.workspaces.save_last_session(
+            &self.dock_state,
+            self.show_tool_rail,
+            self.studio_tabs_mode,
+            self.ui_scale,
+        );
     }
 }
 

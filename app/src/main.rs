@@ -1,4 +1,5 @@
 mod app;
+mod automation;
 mod brush_ui;
 mod canvas;
 mod canvas_tools;
@@ -17,6 +18,13 @@ mod wheel;
 use app::KromaApp;
 
 fn main() -> eframe::Result {
+    // Universal MCP (Model Context Protocol 2024-11-05) stdio entry point:
+    // `kroma --mcp` runs headlessly OR automatically proxies into a live Kroma GUI Bridge!
+    if std::env::args().any(|a| a == "--mcp") {
+        automation::run_stdio_mcp_server();
+        return Ok(());
+    }
+
     // On Linux, bridge through XWayland by default so winit 0.30 receives universal XInput2
     // drawing tablet events (Huion, Wacom, XP-Pen, etc.) even when launching `kroma` directly
     // without a wrapper script! (Set KROMA_NATIVE_WAYLAND=1 to opt into native Wayland.)
@@ -46,6 +54,7 @@ fn main() -> eframe::Result {
         .with_app_id("kroma")
         .with_inner_size([1520.0, 940.0])
         .with_min_inner_size([960.0, 620.0])
+        .with_maximized(true)
         .with_drag_and_drop(true);
     if let Some(icon) = app_icon {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));

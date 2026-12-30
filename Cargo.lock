@@ -1826,7 +1826,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kroma"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "eframe",
  "egui",
@@ -1851,7 +1851,7 @@ dependencies = [
 
 [[package]]
 name = "kroma-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libloading",
  "rayon",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "mod-ai"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "serde",
@@ -2016,7 +2016,7 @@ dependencies = [
 
 [[package]]
 name = "mod-backdrop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "rayon",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "mod-brush"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "kroma-core",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "mod-gmic"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "kroma-core",
@@ -2045,7 +2045,7 @@ dependencies = [
 
 [[package]]
 name = "mod-kra"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "kroma-core",
@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "mod-liquify"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "rayon",
@@ -2065,7 +2065,7 @@ dependencies = [
 
 [[package]]
 name = "mod-ofx"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "libloading",
@@ -2076,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "mod-retouch"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "rayon",
@@ -2084,14 +2084,14 @@ dependencies = [
 
 [[package]]
 name = "mod-transform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
 ]
 
 [[package]]
 name = "mod-wavelet"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kroma-core",
  "rayon",

@@ -48,6 +48,22 @@ pub struct OfxUiState {
     pub rx: Option<Receiver<OfxRenderOutcome>>,
     pub cached_small_src: Option<(u64, u64, RgbaImage)>,
     pub group_open_overrides: HashMap<String, bool>,
+    /// Hide temporal video-only OFX plugins (stabilizers, optical-flow retimers, etc.) by default in still photography!
+    pub show_video_only: bool,
+}
+
+fn is_video_only_ofx(p: &OfxPluginInfo) -> bool {
+    let hay = format!("{} {} {}", p.identifier, p.label, p.grouping).to_ascii_lowercase();
+    hay.contains("stabiliz")
+        || hay.contains("lightflow")
+        || hay.contains("resolveflow")
+        || hay.contains("retime")
+        || hay.contains("optical flow")
+        || hay.contains("opticalflow")
+        || hay.contains("deflicker")
+        || hay.contains("deinterlac")
+        || hay.contains("motion blur")
+        || hay.contains("inanimate")
 }
 
 impl OfxUiState {
@@ -66,6 +82,7 @@ impl OfxUiState {
             rx: None,
             cached_small_src: None,
             group_open_overrides: HashMap::new(),
+            show_video_only: false,
         }
     }
 
@@ -81,9 +98,15 @@ impl OfxUiState {
         self.scanned = true;
         let total = self.catalog.len();
         if total > 0 {
-            *status = format!("OpenFX 1.4 Host ready: {total} plugin(s) discovered.");
+            let photo_count = self.catalog.iter().filter(|p| !is_video_only_ofx(p)).count();
+            *status = format!("OpenFX 1.4 Host ready: {photo_count} photo-ready plugin(s) ({total} total).");
             if self.selected_idx.is_none() {
-                self.select_plugin(0, status);
+                let first_idx = self
+                    .catalog
+                    .iter()
+                    .position(|p| self.show_video_only || !is_video_only_ofx(p))
+                    .unwrap_or(0);
+                self.select_plugin(first_idx, status);
             }
         } else {
             *status = "No OpenFX plugins found — set a folder in Settings → Choose OpenFX Plugins Folder…".into();
@@ -157,9 +180,15 @@ impl OfxUiState {
         self.ensure_scanned(status);
         let mut action = OfxUiAction::None;
 
-        // Collect dynamic groups purely from discovered plugins (100% generic!)
+        // Collect dynamic groups purely from discovered photo-compatible plugins (100% generic!)
+        let hidden_video_count = self.catalog.iter().filter(|p| is_video_only_ofx(p)).count();
         let mut groups: Vec<(String, usize)> = Vec::new();
+        let mut visible_total = 0usize;
         for p in &self.catalog {
+            if !self.show_video_only && is_video_only_ofx(p) {
+                continue;
+            }
+            visible_total += 1;
             let g = if p.grouping.trim().is_empty() { "OpenFX" } else { p.grouping.trim() };
             if let Some(entry) = groups.iter_mut().find(|(name, _)| name == g) {
                 entry.1 += 1;
@@ -171,7 +200,7 @@ impl OfxUiState {
         // Top Header: Dynamic Group Filter Pills + Rescan
         ui.horizontal_wrapped(|ui| {
             if ui
-                .selectable_label(self.group_filter.is_none(), format!("All ({})", self.catalog.len()))
+                .selectable_label(self.group_filter.is_none(), format!("All ({visible_total})"))
                 .clicked()
             {
                 self.group_filter = None;
@@ -188,6 +217,10 @@ impl OfxUiState {
                 self.cached_params.clear();
                 self.group_filter = None;
                 self.rescan(status);
+            }
+            if hidden_video_count > 0 {
+                ui.checkbox(&mut self.show_video_only, format!("Video-only ({hidden_video_count})"))
+                    .on_hover_text("Show temporal video-only OFX plugins (stabilizers, retimers, text animations)");
             }
         });
 
@@ -211,6 +244,7 @@ impl OfxUiState {
             .catalog
             .iter()
             .enumerate()
+            .filter(|(_, p)| self.show_video_only || !is_video_only_ofx(p))
             .filter(|(_, p)| match self.group_filter.as_deref() {
                 None => true,
                 Some(g) => {
